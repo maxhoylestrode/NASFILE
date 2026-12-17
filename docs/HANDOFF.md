@@ -86,6 +86,7 @@ a real running app boot, not just unit tests), and pushed to `main`.
 | Swipe navigation in preview lightbox | done | touch-only, video scrub bar excluded from swipe detection |
 | UI redesign v2 (light + dark, full-width) | done | semantic CSS tokens, `FileBrowser` shared list/grid, multi-select + bulk move/bin |
 | Folder location in URL (survives refresh) | done | `/drive/:id`, `/shared/:id`; `ancestors` on `GET /folders/:id`, trimmed for share visitors |
+| Share links v2 (anyone-with-link for files + folders) | done | copyable links, expiry, download count, zip, `/s/:token` page with Discord preview, migration 007 |
 | Settings page + per-account sync | done | `/settings`, `GET/PUT /me/preferences`, migration 006 (additive) |
 
 Nothing is currently in progress. The visual redesign (Phases 1-5) is
@@ -119,8 +120,8 @@ breakdown (migration, endpoints, the one bug caught during testing).
 - Refresh tokens are stateless JWTs, no server-side revocation — can't
   invalidate one before it expires. Would need a token table for
   multi-device sign-out.
-- Sharing is view/download only, and public links are files only (no
-  public folder browsing) — both deliberate scope cuts, not oversights.
+- Sharing is view/download only (no in-app editing). Public links now
+  cover files and folders. No password-protected links yet.
 - Bucket CORS is `AllowedOrigins: ['*']` — fine for a single-user
   homelab, worth tightening to the real frontend origin at some point.
 

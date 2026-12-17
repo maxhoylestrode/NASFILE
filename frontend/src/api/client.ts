@@ -14,7 +14,8 @@ import type {
   TrashContents,
   ShareResource,
   ListSharesResponse,
-  PublicLinkResponse,
+  ShareLink,
+  PublicLinkInfo,
   SharedWithMeResponse,
   PreferencesResponse,
 } from './types';
@@ -177,10 +178,22 @@ export const api = {
   listShares: (resourceType: 'folder' | 'file', resourceId: string) =>
     request<ListSharesResponse>(`/shares?resourceType=${resourceType}&resourceId=${resourceId}`),
 
-  createPublicLink: (fileId: string) =>
-    request<PublicLinkResponse>('/shares/public-link', { method: 'POST', body: { fileId } }),
+  upsertLink: (resourceType: 'folder' | 'file', resourceId: string, expiresAt?: string | null) =>
+    request<ShareLink>('/shares/link', {
+      method: 'PUT',
+      body: expiresAt === undefined ? { resourceType, resourceId } : { resourceType, resourceId, expiresAt },
+    }),
+  resetLink: (resourceType: 'folder' | 'file', resourceId: string) =>
+    request<ShareLink>('/shares/link/reset', { method: 'POST', body: { resourceType, resourceId } }),
+  deleteLink: (resourceType: 'folder' | 'file', resourceId: string) =>
+    request<void>(`/shares/link?resourceType=${resourceType}&resourceId=${resourceId}`, { method: 'DELETE' }),
 
-  deletePublicLink: (fileId: string) => request<void>(`/shares/public-link/${fileId}`, { method: 'DELETE' }),
+  /** No auth: the public download page. */
+  getPublicLink: (token: string, folderId?: string) =>
+    request<PublicLinkInfo>(
+      `/public/${encodeURIComponent(token)}/info${folderId ? `?folder=${encodeURIComponent(folderId)}` : ''}`,
+      { auth: false },
+    ),
 
   getSharedWithMe: () => request<SharedWithMeResponse>('/shares/with-me'),
 

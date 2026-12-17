@@ -191,9 +191,8 @@ See `.env.example`. Notably:
   multi-device sign-out or "log out everywhere."
 - Sharing is view/download only — there's no in-app document editor, so
   write access is never granted via a share, only via ownership.
-- Public share links are files only, not folders — sharing an entire
-  folder via an open link (no login) was scoped out as materially bigger
-  and nobody's asked for it yet.
+- Public links can't be password-protected yet (expiry is the only
+  extra control). Anyone holding a link can download.
 
 ### Session 3: file upload/download
 
@@ -363,24 +362,10 @@ implies. Two kinds:
   - `GET /shares?resourceType=&resourceId=` — who a resource is shared
     with, plus whether it has an active public link
   - `GET /shares/with-me` — top-level items shared directly with you
-- **Public links** (files only, no folder browsing via a public link —
-  see Known limitations). No login, no click-through — built
-  specifically so a link can be dropped straight into an `<img>`,
-  `<iframe>`, `<video>`, or `<audio>` tag elsewhere (e.g. embedded in a
-  LearnDash page). The token is generated once and only its SHA-256 hash
-  is ever stored (same pattern as invite tokens,
-  `src/lib/shareToken.ts`), so a second `POST` against an existing link
-  **cannot** return the original token again — it responds `{ created:
-  false, token: null, url: null }` instead of silently fabricating one.
-  `GET /public/:token` sits on its own unauthenticated router
-  (`src/routes/public.ts`, mounted at `/public`, deliberately outside
-  `requireAuth`) and 302-redirects straight to a presigned MinIO URL with
-  `Content-Disposition: inline` (vs. `attachment` for normal logged-in
-  downloads), so images/PDF/video/audio render in place instead of
-  triggering a save dialog.
-  - `POST /shares/public-link` — `{ fileId }`, get-or-create
-  - `DELETE /shares/public-link/:fileId` — idempotent revoke
-  - `GET /public/:token` — the actual public-facing redirect
+- **Public links ("anyone with the link")**: originally files-only
+  and shown once (hash-only storage). Superseded by the share-link
+  upgrade below; `GET /public/:token` still behaves the same for files,
+  so existing embeds keep working.
 
 **Copy embed code:** the frontend (`frontend/src/lib/embedCode.ts`)
 builds a ready-to-paste embed tag from the public link + the file's
@@ -554,6 +539,52 @@ back/forward and pasted links all land in the right place, and the
 breadcrumbs come from the server's `ancestors` (above). Note the SPA
 paths deliberately avoid `/folders/...`, which is an API route and would
 return JSON on a refresh instead of the app.
+
+### Share links v2: "anyone with the link" for files and folders
+
+The share dialog now works like OneDrive/Google Drive: **General
+access** is either "Only people added" (accounts on this drive, as
+before) or "Anyone with the link". Built for dropping a download link
+in a Discord server.
+
+- **Files and folders.** A folder link lets visitors browse the subtree
+  (never above it) and download single files or **everything as a
+  .zip**.
+- **Copyable any time.** Migration `007_share_links.sql` adds a `token`
+  column so the owner can copy the link again later. Lookups still go
+  through `token_hash`. Trade-off, made on purpose: someone with a DB
+  dump could use live public links (they're public links anyway).
+  Pre-007 links have no stored token; they keep working and show as
+  "reset to get a copyable link".
+- **Optional expiry** (`expires_at`; expired links answer 410) and a
+  **download counter** (explicit downloads and zips only, not embeds).
+- **Download page** at `/s/:token`: a public SPA route branded with the
+  owner's saved name/logo/accent (only those cosmetic fields, never the
+  owner's email). Express injects OpenGraph tags into `index.html` for
+  that path (`src/lib/sharePreview.ts`), so the link unfurls into a card
+  in Discord with the name, size and the owner's accent as the side bar.
+- **Badges**: your own `GET /folders/:id` listing includes `sharing: {
+  link, people }` per item, shown as globe/people icons next to names.
+
+Owner endpoints (auth):
+- `PUT /shares/link`: `{ resourceType, resourceId, expiresAt? }`,
+  get-or-create; `expiresAt` (ISO or `null`) updates expiry. Your root
+  folder can't be linked.
+- `POST /shares/link/reset`: new token (old URL dies), count reset.
+- `DELETE /shares/link?resourceType=&resourceId=`: turn the link off.
+- `GET /shares?...` now also returns `publicLink` (url, rawUrl,
+  copyable, expiresAt, expired, downloadCount, createdAt).
+
+Public endpoints (no auth, `src/routes/public.ts`):
+- `GET /public/:token`: file link: 302 to an inline presigned URL
+  (embeds). Folder link: 302 to `/s/:token`.
+- `GET /public/:token/info[?folder=id]`: JSON for the download page.
+- `GET /public/:token/download[?file=id]`: 302 to an attachment
+  presigned URL; counts a download.
+- `GET /public/:token/zip[?folder=id]`: streams a zip straight from
+  MinIO through the app (stored, not deflated; one object at a time;
+  ZIP64 past 4 GB). Counts a download. This is the one public path
+  whose bytes go through Node rather than directly from MinIO.
 
 ### Exposing MinIO for direct browser upload/download
 
