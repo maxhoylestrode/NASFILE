@@ -15,7 +15,7 @@
     "create-admin": "ts-node scripts/create-admin.ts",
     "typecheck": "tsc --noEmit",
     "build:frontend": "npm --prefix frontend install && npm --prefix frontend run build",
-    "build:all": "npm run build:frontend && npm run build"
+    "build:all": "npm install --no-audit --no-fund && npm run build:frontend && npm run build"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.687.0",
