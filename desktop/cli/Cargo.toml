@@ -1,0 +1,18 @@
+[package]
+name = "racknas-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RackNAS from the command line: sign in, choose folders, back up (headless servers, scripts, tests)"
+
+[[bin]]
+name = "racknas"
+path = "src/main.rs"
+
+[dependencies]
+racknas-engine = { path = "../engine" }
+anyhow.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tracing-subscriber.workspace = true

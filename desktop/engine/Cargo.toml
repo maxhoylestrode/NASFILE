@@ -1,0 +1,24 @@
+[package]
+name = "racknas-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RackNAS sync engine: backs up local folders to a Silo server"
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+hex.workspace = true
+walkdir.workspace = true
+notify.workspace = true
+notify-debouncer-mini.workspace = true
+tracing.workspace = true
+futures-util.workspace = true
+uuid.workspace = true
