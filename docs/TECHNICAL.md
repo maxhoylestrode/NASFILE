@@ -827,7 +827,7 @@ Details that matter:
   or containing). Folders added this way can't be switched to backup mode.
 
 Tested by `e2e-twoway` (two real engine binaries plus web-API edits
-against Postgres + S3): 47 checks covering the table above, conflicts,
+against Postgres + S3): 46 checks covering the table above, conflicts,
 renames/moves both ways, delete-vs-edit, OS trash, fingerprint-less files,
 the live feed (browser upload on the laptop in under a second), and the
 safety valves.

@@ -136,7 +136,7 @@ breakdown (migration, endpoints, the one bug caught during testing).
 ## What's genuinely unverified
 
 Two-way sync (phase 3) was tested on Linux only: two real engine
-binaries against embedded Postgres + s3rver (47 checks), plus the Tauri
+binaries against embedded Postgres + s3rver (46 checks), plus the Tauri
 app driven on a virtual display. Not yet tried on real Windows/macOS
 machines: Recycle Bin/Trash behaviour, case-insensitive name clashes and
 Windows-reserved names are implemented but only exercised by unit tests.
