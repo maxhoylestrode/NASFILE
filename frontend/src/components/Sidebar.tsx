@@ -5,7 +5,9 @@ import { api } from '../api/client';
 import { formatBytes } from '../lib/format';
 import { useSettings } from '../settings/SettingsContext';
 import { Brand } from './Brand';
+import { InstallAppCard } from './InstallApp';
 import { cn, IconButton } from './ui';
+import { isItemDrag, useDropTarget } from '../lib/dragItems';
 
 interface SidebarProps {
   isAdmin?: boolean;
@@ -13,6 +15,8 @@ interface SidebarProps {
   onLogout: () => void;
   /** Called whenever a nav destination is picked: lets the mobile drawer close itself. */
   onNavigate?: () => void;
+  /** When set, dragged items can be dropped on Bin to delete them. */
+  onDropToBin?: () => void;
 }
 
 function NavItem({
@@ -21,14 +25,17 @@ function NavItem({
   label,
   count,
   onNavigate,
+  onDropItems,
 }: {
   to: string;
   icon: LucideIcon;
   label: string;
   count?: number;
   onNavigate?: () => void;
+  onDropItems?: () => void;
 }) {
   const { pathname } = useLocation();
+  const drop = useDropTarget((e) => !!onDropItems && isItemDrag(e), () => onDropItems?.());
   // Nested folder URLs (/drive/:id, /shared/:id) keep their section lit.
   const active =
     pathname === to || (to === '/' && pathname.startsWith('/drive/')) || (to !== '/' && pathname.startsWith(`${to}/`));
@@ -37,9 +44,14 @@ function NavItem({
       to={to}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
+      {...drop.props}
       className={cn(
         'group relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-medium transition-colors duration-150',
-        active ? 'bg-surface text-fg shadow-soft ring-1 ring-line' : 'text-fg-muted hover:bg-hover hover:text-fg',
+        drop.over
+          ? 'bg-danger text-white ring-2 ring-danger/30'
+          : active
+            ? 'bg-surface text-fg shadow-soft ring-1 ring-line'
+            : 'text-fg-muted hover:bg-hover hover:text-fg',
       )}
     >
       <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-fg' : 'text-fg-subtle group-hover:text-fg-muted')} strokeWidth={1.75} />
@@ -53,7 +65,7 @@ function SectionLabel({ children }: { children: string }) {
   return <div className="mb-1.5 mt-5 px-2.5 text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-fg-subtle">{children}</div>;
 }
 
-export function Sidebar({ isAdmin, email, onLogout, onNavigate }: SidebarProps) {
+export function Sidebar({ isAdmin, email, onLogout, onNavigate, onDropToBin }: SidebarProps) {
   const { settings } = useSettings();
 
   const { data: storage } = useQuery({
@@ -83,7 +95,7 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate }: SidebarProps) 
         <div className="flex flex-col gap-0.5">
           <NavItem to="/" icon={HardDrive} label="My Drive" onNavigate={onNavigate} />
           <NavItem to="/shared" icon={Users} label="Shared with me" onNavigate={onNavigate} />
-          <NavItem to="/bin" icon={Trash2} label="Bin" count={binCount} onNavigate={onNavigate} />
+          <NavItem to="/bin" icon={Trash2} label="Bin" count={binCount} onNavigate={onNavigate} onDropItems={onDropToBin} />
         </div>
 
         <SectionLabel>Controls</SectionLabel>
@@ -94,6 +106,7 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate }: SidebarProps) 
       </nav>
 
       <div className="shrink-0 space-y-2 p-2.5">
+        <InstallAppCard />
         {settings.showStorageCard && (
           <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-soft">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-fg-muted">

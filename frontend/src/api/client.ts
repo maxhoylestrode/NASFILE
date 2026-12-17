@@ -91,14 +91,20 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   let res = await doFetch(auth ? getAccessToken() : null);
 
   if (auth && res.status === 401) {
+    let newToken: string;
     try {
-      const newToken = await refreshAccessToken();
-      res = await doFetch(newToken);
-    } catch {
+      newToken = await refreshAccessToken();
+    } catch (err) {
+      // Only sign out when the server actually rejected the refresh token.
+      // A network blip, or the server restarting mid-deploy (5xx), must not
+      // log you out: that's just "try again", not "your session is over".
+      const rejected = err instanceof ApiError && (err.status === 401 || err.status === 403 || err.code === 'NO_REFRESH_TOKEN');
+      if (!rejected) throw err;
       clearSession();
       onSessionExpired?.();
-      throw new ApiError(401, 'SESSION_EXPIRED', 'Your session expired — please log in again');
+      throw new ApiError(401, 'SESSION_EXPIRED', 'Your session expired, please sign in again');
     }
+    res = await doFetch(newToken);
   }
 
   if (!res.ok) {
@@ -134,6 +140,9 @@ export const api = {
 
   moveFolder: (id: string, parentId: string) =>
     request<Folder>(`/folders/${id}`, { method: 'PATCH', body: { parentId } }),
+
+  setFolderAppearance: (id: string, appearance: { icon?: string | null; color?: string | null }) =>
+    request<Folder>(`/folders/${id}`, { method: 'PATCH', body: appearance }),
 
   deleteFolder: (id: string) => request<void>(`/folders/${id}`, { method: 'DELETE' }),
 

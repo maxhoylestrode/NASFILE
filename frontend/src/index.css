@@ -241,3 +241,16 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Custom folder colours (src/lib/folderStyles.tsx). A tile sets
+   --folder-light/--folder-dark inline; these pick the right one. */
+.folder-tinted {
+  --folder: var(--folder-light);
+  color: var(--folder);
+  background: color-mix(in oklab, var(--folder) 12%, var(--surface));
+  border-color: color-mix(in oklab, var(--folder) 28%, var(--line));
+}
+.dark .folder-tinted {
+  --folder: var(--folder-dark);
+  background: color-mix(in oklab, var(--folder) 14%, var(--surface));
+}

@@ -10,6 +10,8 @@ export interface FolderRow {
   created_at: Date;
   updated_at: Date;
   deleted_at: Date | null;
+  icon: string | null;
+  color: string | null;
 }
 
 export interface FileRow {
@@ -245,6 +247,8 @@ export function serializeFolder(f: FolderRow) {
     name: f.name,
     parentId: f.parent_id,
     isRoot: f.is_root,
+    icon: f.icon ?? null,
+    color: f.color ?? null,
     createdAt: f.created_at,
     updatedAt: f.updated_at,
     deletedAt: f.deleted_at,

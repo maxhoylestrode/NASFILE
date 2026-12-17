@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Folder as FolderIcon, ChevronRight, HardDrive } from 'lucide-react';
+import { ChevronRight, HardDrive } from 'lucide-react';
 import { api } from '../api/client';
 import type { Folder } from '../api/types';
 import { Modal, ModalFooter } from './Modal';
 import { Alert, Button, cn } from './ui';
+import { FolderTile } from './FileThumbnail';
 
 interface MoveModalProps {
   title: string;
@@ -87,7 +88,7 @@ export function MoveModal({ title, rootFolderId, disabledIds = [], onMove, onClo
                 disabled={disabled}
                 className="group flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-fg hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <FolderIcon className="h-4 w-4 text-fg-subtle" strokeWidth={1.75} />
+                <FolderTile look={f} size="sm" />
                 <span className="flex-1 truncate">{f.name}</span>
                 <ChevronRight className="h-3.5 w-3.5 text-fg-subtle opacity-0 group-hover:opacity-100" />
               </button>

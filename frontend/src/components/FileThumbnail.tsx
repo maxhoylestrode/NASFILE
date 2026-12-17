@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Folder as FolderIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { getFileInfo } from '../lib/fileIcons';
 import { getPreviewKind } from '../lib/mediaType';
 import { useSettings } from '../settings/SettingsContext';
 import { cn } from './ui';
+import { DefaultFolderIcon, FOLDER_ICON_BY_KEY, folderColorStyle } from '../lib/folderStyles';
 import type { DriveFile } from '../api/types';
 
 /**
@@ -35,14 +35,46 @@ function useThumbnail(file: DriveFile, enabled: boolean) {
   return enabled ? url : null;
 }
 
-/** 32px rounded tile used in list rows. */
-export function ItemIcon({ file, folder }: { file?: DriveFile; folder?: boolean }) {
-  if (folder || !file) {
+export interface FolderLook {
+  icon?: string | null;
+  color?: string | null;
+}
+
+/**
+ * A folder's tile with its custom icon/colour (or the plain default).
+ * `size` = 'row' (32px list tile), 'sm' (24px), or 'card' (fills a grid
+ * card's preview area).
+ */
+export function FolderTile({ look, size = 'row', className }: { look?: FolderLook; size?: 'row' | 'sm' | 'card'; className?: string }) {
+  const Icon = (look?.icon && FOLDER_ICON_BY_KEY[look.icon]) || DefaultFolderIcon;
+  const style = folderColorStyle(look?.color);
+  const tinted = !!style;
+  if (size === 'card') {
     return (
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-fg-muted">
-        <FolderIcon className="h-4 w-4" strokeWidth={1.75} fill="currentColor" fillOpacity={0.12} />
+      <div className={cn('flex h-full w-full items-center justify-center', tinted ? 'folder-tinted' : 'bg-subtle text-fg-muted', className)} style={style}>
+        <Icon className="h-10 w-10" strokeWidth={1.25} fill="currentColor" fillOpacity={0.1} />
       </div>
     );
+  }
+  return (
+    <div
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-md border',
+        size === 'sm' ? 'h-6 w-6' : 'h-8 w-8',
+        tinted ? 'folder-tinted' : 'border-line bg-subtle text-fg-muted',
+        className,
+      )}
+      style={style}
+    >
+      <Icon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={1.75} fill="currentColor" fillOpacity={0.12} />
+    </div>
+  );
+}
+
+/** 32px rounded tile used in list rows. */
+export function ItemIcon({ file, folder }: { file?: DriveFile; folder?: boolean | FolderLook }) {
+  if (folder || !file) {
+    return <FolderTile look={typeof folder === 'object' ? folder : undefined} />;
   }
   return <FileTile file={file} />;
 }
@@ -63,13 +95,9 @@ function FileTile({ file }: { file: DriveFile }) {
 }
 
 /** Full-bleed preview area at the top of a grid card. */
-export function CardPreview({ file, folder }: { file?: DriveFile; folder?: boolean }) {
+export function CardPreview({ file, folder }: { file?: DriveFile; folder?: boolean | FolderLook }) {
   if (folder || !file) {
-    return (
-      <div className="flex h-full w-full items-center justify-center bg-subtle text-fg-muted">
-        <FolderIcon className="h-10 w-10" strokeWidth={1.25} fill="currentColor" fillOpacity={0.1} />
-      </div>
-    );
+    return <FolderTile size="card" look={typeof folder === 'object' ? folder : undefined} />;
   }
   return <CardFilePreview file={file} />;
 }

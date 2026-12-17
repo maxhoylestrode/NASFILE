@@ -111,7 +111,7 @@ export function BinPage() {
                 {entries.map((entry) => (
                   <div key={`${entry.kind}:${entry.item.id}`} role="row" className="group flex h-[var(--row-h)] items-center gap-3 px-4 transition-colors hover:bg-hover/70">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <ItemIcon file={entry.kind === 'file' ? entry.item : undefined} folder={entry.kind === 'folder'} />
+                      <ItemIcon file={entry.kind === 'file' ? entry.item : undefined} folder={entry.kind === 'folder' ? entry.item : undefined} />
                       <div className="min-w-0 leading-tight">
                         <div className="truncate text-sm font-medium text-fg">{entry.item.name}</div>
                         <div className="mt-0.5 truncate text-xs text-fg-subtle">

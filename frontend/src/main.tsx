@@ -6,10 +6,12 @@ import App from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { SettingsProvider, SettingsSync } from './settings/SettingsContext';
 import { markIncompleteOnLoad } from './upload/uploadManager';
+import { registerServiceWorker } from './lib/installPrompt';
 import { ApiError } from './api/client';
 import './index.css';
 
 markIncompleteOnLoad();
+registerServiceWorker();
 
 const queryClient = new QueryClient({
   defaultOptions: {

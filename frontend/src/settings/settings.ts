@@ -234,4 +234,17 @@ export function applySettingsToDocument(s: Settings) {
     root.style.setProperty('--accent-fg', contrastText(s.accent));
   }
   document.title = s.appName.trim() || DEFAULT_SETTINGS.appName;
+
+  // Tab icon and browser UI colour follow your own logo/accent.
+  const accentHex = s.accent === 'mono' ? null : s.accent.slice(1);
+  let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!icon) {
+    icon = document.createElement('link');
+    icon.rel = 'icon';
+    document.head.appendChild(icon);
+  }
+  icon.type = 'image/png';
+  icon.href = `/app-icon.png?size=64&logo=${s.logo}${accentHex ? `&accent=${accentHex}` : ''}`;
+  const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (theme) theme.content = accentHex ? `#${accentHex}` : resolveDark(s.theme) ? '#0e0e10' : '#fafafa';
 }

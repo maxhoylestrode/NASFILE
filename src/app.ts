@@ -11,6 +11,7 @@ import { sharesRouter } from './routes/shares';
 import { publicRouter } from './routes/public';
 import { meRouter } from './routes/me';
 import { sharePreviewTags } from './lib/sharePreview';
+import { iconPng, instanceBrand, manifest, normaliseIconParams } from './lib/appBranding';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler';
 
 // Built frontend (npm run build inside frontend/) lands here. Serving it
@@ -66,11 +67,47 @@ export function createApp() {
   // Deliberately unauthenticated — see routes/public.ts.
   app.use('/public', publicRouter);
 
+  // Installable web app: manifest + icons generated from the instance's
+  // branding (see src/lib/appBranding.ts). Unauthenticated on purpose:
+  // browsers fetch these without credentials, and they only expose the
+  // name/logo/colour that the login page already shows.
+  app.get('/manifest.webmanifest', async (_req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.type('application/manifest+json').send(JSON.stringify(await manifest()));
+    } catch (err) {
+      next(err);
+    }
+  });
+  app.get('/app-icon.png', async (req, res, next) => {
+    try {
+      const p = normaliseIconParams(req.query as Record<string, unknown>);
+      // No logo given = "this instance's icon" (e.g. apple-touch-icon), which
+      // can change when the admin rebrands, so only cache it briefly.
+      const brand = p.logo ? null : await instanceBrand();
+      const png = await iconPng(p.logo ?? brand!.logo, p.accent ?? brand?.accent ?? null, p.size, p.maskable);
+      res.setHeader('Cache-Control', p.logo ? 'public, max-age=604800' : 'public, max-age=300');
+      res.type('png').send(png);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // Static frontend, if it's been built. In dev, the frontend runs on
   // its own Vite dev server (`npm run dev` in frontend/) with a proxy
   // back to this API instead — see frontend/vite.config.ts.
   if (fs.existsSync(path.join(FRONTEND_DIST, 'index.html'))) {
-    app.use(express.static(FRONTEND_DIST, { index: false }));
+    app.use(
+      express.static(FRONTEND_DIST, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          // The service worker must always be re-checked or updates stall;
+          // Vite's hashed /assets/ files never change, so cache them forever.
+          if (filePath.endsWith(`${path.sep}sw.js`)) res.setHeader('Cache-Control', 'no-cache');
+          else if (filePath.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      }),
+    );
     const indexHtml = fs.readFileSync(path.join(FRONTEND_DIST, 'index.html'), 'utf8');
 
     // Public download pages get server-side OpenGraph tags so a link
@@ -87,6 +124,7 @@ export function createApp() {
     // static file is a client-side route (e.g. /login, /accept-invite) —
     // hand it index.html and let React Router take over.
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.type('html').send(indexHtml);
     });
   } else {

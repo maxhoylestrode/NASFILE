@@ -20,6 +20,9 @@ export interface Folder {
   name: string;
   parentId: string | null;
   isRoot: boolean;
+  /** Custom look, keys from lib/folderStyles.tsx; null = default. */
+  icon?: string | null;
+  color?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -164,6 +167,8 @@ export interface PublicFolderInfo {
   id: string;
   name: string;
   updatedAt: string;
+  icon?: string | null;
+  color?: string | null;
 }
 
 export type PublicLinkInfo = {

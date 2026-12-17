@@ -4,9 +4,11 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { AppShell, PageHeader } from '../components/AppShell';
+import { OfflineNotice } from '../components/OfflineNotice';
 import { FileBrowser } from '../components/FileBrowser';
 import { PreviewModal } from '../components/PreviewModal';
 import { Alert, EmptyState } from '../components/ui';
+import { useOnline } from '../lib/useOnline';
 import { getPreviewKind, type PreviewKind } from '../lib/mediaType';
 import { plural } from '../lib/format';
 import type { DriveFile, Folder } from '../api/types';
@@ -49,7 +51,10 @@ export function SharedWithMePage() {
 
   const folders = insideSharedFolder ? (nested.data?.subfolders ?? []) : (topLevel.data?.folders ?? []);
   const files = insideSharedFolder ? (nested.data?.files ?? []) : (topLevel.data?.files ?? []);
-  const loading = insideSharedFolder ? nested.isLoading : topLevel.isLoading;
+  const online = useOnline();
+  const current = insideSharedFolder ? nested : topLevel;
+  const offline = !current.data && (!online || (!!current.error && !(current.error instanceof ApiError)));
+  const loading = !offline && current.isLoading;
   const failed = insideSharedFolder ? nested.error : topLevel.error;
   const mediaItems = toMediaItems(files);
 
@@ -107,7 +112,7 @@ export function SharedWithMePage() {
           folders={folders}
           files={files}
           isLoading={loading}
-          error={failed ? (insideSharedFolder ? 'Failed to load. Access may have been revoked.' : 'Failed to load.') : undefined}
+          error={offline ? <OfflineNotice online={online} /> : failed ? (insideSharedFolder ? 'Failed to load. Access may have been revoked.' : 'Failed to load.') : undefined}
           empty={
             <EmptyState icon={Users} title={insideSharedFolder ? 'This folder is empty' : "Nothing's been shared with you yet"}>
               {!insideSharedFolder && 'When someone shares a folder or file with you, it shows up here.'}
