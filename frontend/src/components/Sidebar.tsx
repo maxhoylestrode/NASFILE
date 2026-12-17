@@ -29,7 +29,9 @@ function NavItem({
   onNavigate?: () => void;
 }) {
   const { pathname } = useLocation();
-  const active = pathname === to;
+  // Nested folder URLs (/drive/:id, /shared/:id) keep their section lit.
+  const active =
+    pathname === to || (to === '/' && pathname.startsWith('/drive/')) || (to !== '/' && pathname.startsWith(`${to}/`));
   return (
     <Link
       to={to}

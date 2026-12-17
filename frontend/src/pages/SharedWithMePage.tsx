@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { AppShell, PageHeader } from '../components/AppShell';
@@ -25,11 +26,14 @@ function toMediaItems(files: DriveFile[] | undefined): MediaItem[] {
 type Crumb = { id: string; name: string };
 
 export function SharedWithMePage() {
-  const [path, setPath] = useState<Crumb[]>([]); // empty = top-level "Shared with me" list
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { folderId } = useParams();
   const [actionError, setActionError] = useState<string | null>(null);
   const [previewStart, setPreviewStart] = useState<DriveFile | null>(null);
-  const insideSharedFolder = path.length > 0;
-  const currentId = insideSharedFolder ? path[path.length - 1].id : null;
+  // URL is the source of truth: /shared is the top-level list, /shared/:id a folder inside a share.
+  const insideSharedFolder = !!folderId;
+  const currentId = folderId ?? null;
 
   const topLevel = useQuery({
     queryKey: ['shared-with-me'],
@@ -49,6 +53,19 @@ export function SharedWithMePage() {
   const failed = insideSharedFolder ? nested.error : topLevel.error;
   const mediaItems = toMediaItems(files);
 
+  // Server returns the chain cut at the folder that was shared with you.
+  const stateCrumbs = (location.state as { crumbs?: Crumb[] } | null)?.crumbs;
+  const path: Crumb[] = !insideSharedFolder
+    ? []
+    : nested.data?.ancestors
+      ? nested.data.ancestors.map((a) => ({ id: a.id, name: a.name }))
+      : stateCrumbs && stateCrumbs[stateCrumbs.length - 1]?.id === currentId
+        ? stateCrumbs
+        : [{ id: currentId!, name: nested.data?.folder.name ?? '...' }];
+
+  const goTo = (crumbs: Crumb[]) =>
+    navigate(crumbs.length === 0 ? '/shared' : `/shared/${crumbs[crumbs.length - 1].id}`, { state: { crumbs } });
+
   const handleDownload = async (file: DriveFile) => {
     try {
       const { url } = await api.getDownloadUrl(file.id);
@@ -64,8 +81,8 @@ export function SharedWithMePage() {
     <>
       <AppShell
         crumbs={[
-          { label: 'Shared with me', onClick: () => setPath([]) },
-          ...path.map((c, i) => ({ label: c.name, onClick: () => setPath((p) => p.slice(0, i + 1)) })),
+          { label: 'Shared with me', onClick: () => goTo([]) },
+          ...path.map((c, i) => ({ label: c.name, onClick: () => goTo(path.slice(0, i + 1)) })),
         ]}
       >
         <PageHeader
@@ -96,7 +113,7 @@ export function SharedWithMePage() {
               {!insideSharedFolder && 'When someone shares a folder or file with you, it shows up here.'}
             </EmptyState>
           }
-          onOpenFolder={(folder: Folder) => setPath((p) => [...p, { id: folder.id, name: folder.name }])}
+          onOpenFolder={(folder: Folder) => goTo([...path, { id: folder.id, name: folder.name }])}
           onOpenFile={(file) => (getPreviewKind(file.name) ? setPreviewStart(file) : handleDownload(file))}
           onDownload={handleDownload}
         />

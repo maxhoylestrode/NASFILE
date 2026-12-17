@@ -9,6 +9,7 @@ import { BadRequestError, ConflictError, ForbiddenError } from '../middleware/er
 import {
   getOwnedFolder,
   getAccessibleFolder,
+  getFolderAncestors,
   getDescendantFolderIds,
   isSameOrAncestor,
   isUniqueViolation,
@@ -35,7 +36,7 @@ foldersRouter.get(
     // browsing shouldn't be scoped to their own (empty, unrelated) files.
     const folder = await getAccessibleFolder(pool, id, req.user!.id);
 
-    const [subfolders, files] = await Promise.all([
+    const [subfolders, files, ancestors] = await Promise.all([
       pool.query<FolderRow>(
         'SELECT * FROM folders WHERE parent_id = $1 AND owner_id = $2 AND deleted_at IS NULL ORDER BY name',
         [id, folder.owner_id],
@@ -44,10 +45,15 @@ foldersRouter.get(
         'SELECT * FROM files WHERE folder_id = $1 AND owner_id = $2 AND deleted_at IS NULL ORDER BY name',
         [id, folder.owner_id],
       ),
+      getFolderAncestors(pool, folder, req.user!.id),
     ]);
 
     res.status(200).json({
       folder: serializeFolder(folder),
+      // Breadcrumb trail (root-most first, ends with this folder), so a
+      // client can rebuild its location from just a folder id, e.g. a
+      // page refresh or a pasted link.
+      ancestors,
       subfolders: subfolders.rows.map(serializeFolder),
       files: files.rows.map(serializeFile),
     });

@@ -22,6 +22,14 @@ export default function App() {
         }
       />
       <Route
+        path="/drive/:folderId"
+        element={
+          <RequireAuth>
+            <DrivePage />
+          </RequireAuth>
+        }
+      />
+      <Route
         path="/bin"
         element={
           <RequireAuth>
@@ -31,6 +39,14 @@ export default function App() {
       />
       <Route
         path="/shared"
+        element={
+          <RequireAuth>
+            <SharedWithMePage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/shared/:folderId"
         element={
           <RequireAuth>
             <SharedWithMePage />

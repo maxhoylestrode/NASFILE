@@ -85,6 +85,7 @@ a real running app boot, not just unit tests), and pushed to `main`.
 | Responsive mobile layout | done | off-canvas sidebar drawer, touch-friendly ItemRow actions, responsive UploadPanel |
 | Swipe navigation in preview lightbox | done | touch-only, video scrub bar excluded from swipe detection |
 | UI redesign v2 (light + dark, full-width) | done | semantic CSS tokens, `FileBrowser` shared list/grid, multi-select + bulk move/bin |
+| Folder location in URL (survives refresh) | done | `/drive/:id`, `/shared/:id`; `ancestors` on `GET /folders/:id`, trimmed for share visitors |
 | Settings page + per-account sync | done | `/settings`, `GET/PUT /me/preferences`, migration 006 (additive) |
 
 Nothing is currently in progress. The visual redesign (Phases 1-5) is

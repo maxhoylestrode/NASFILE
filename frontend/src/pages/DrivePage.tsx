@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FolderPlus, Plus, Upload, UploadCloud, HardDrive } from 'lucide-react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ChevronDown, FolderPlus, Plus, Upload, UploadCloud, HardDrive, FolderX } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
@@ -16,6 +17,13 @@ import { formatBytes, plural } from '../lib/format';
 import { getPreviewKind, type PreviewKind } from '../lib/mediaType';
 import { startUpload } from '../upload/uploadManager';
 import type { DriveFile } from '../api/types';
+
+type Crumb = { id: string; name: string };
+
+/** URL for a folder: the root lives at /, everything else at /drive/:id. */
+function driveUrl(folderId: string, rootFolderId: string | null) {
+  return folderId === rootFolderId ? '/' : `/drive/${folderId}`;
+}
 
 type ModalState =
   | { type: 'new-folder' }
@@ -34,8 +42,12 @@ export function DrivePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
 
-  const [path, setPath] = useState<{ id: string; name: string }[]>([{ id: rootFolderId!, name: 'My Drive' }]);
-  const currentId = path[path.length - 1].id;
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { folderId } = useParams();
+  // The URL is the source of truth for where you are, so a refresh, a
+  // pasted link or the back button all land in the right folder.
+  const currentId = folderId ?? rootFolderId!;
   const [modal, setModal] = useState<ModalState>(null);
   const [previewStart, setPreviewStart] = useState<DriveFile | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -44,6 +56,20 @@ export function DrivePage() {
     queryKey: ['folder', currentId],
     queryFn: () => api.getFolder(currentId),
   });
+
+  // Breadcrumbs: the server's ancestor chain once loaded. Until then, use
+  // the trail handed over in history state when we navigated here by
+  // clicking (no flash of an empty breadcrumb), else just the root.
+  const stateCrumbs = (location.state as { crumbs?: Crumb[] } | null)?.crumbs;
+  const path: Crumb[] = data?.ancestors
+    ? data.ancestors.map((a) => ({ id: a.id, name: a.isRoot ? 'My Drive' : a.name }))
+    : stateCrumbs && stateCrumbs[stateCrumbs.length - 1]?.id === currentId
+      ? stateCrumbs
+      : currentId === rootFolderId
+        ? [{ id: currentId, name: 'My Drive' }]
+        : [{ id: rootFolderId!, name: 'My Drive' }, { id: currentId, name: data?.folder.name ?? '...' }];
+
+  const goTo = (id: string, crumbs?: Crumb[]) => navigate(driveUrl(id, rootFolderId), { state: { crumbs } });
 
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['folder', currentId] });
@@ -59,7 +85,7 @@ export function DrivePage() {
     })
     .filter((x): x is { file: DriveFile; kind: PreviewKind } => x !== null);
 
-  const navigateTo = (id: string) => setPath((p) => p.slice(0, p.findIndex((c) => c.id === id) + 1));
+  const navigateTo = (id: string) => goTo(id, path.slice(0, path.findIndex((c) => c.id === id) + 1));
 
   const uploadFiles = useCallback(
     (files: FileList | File[]) => {
@@ -152,7 +178,7 @@ export function DrivePage() {
   const folderCount = data?.subfolders.length ?? 0;
   const fileCount = data?.files.length ?? 0;
   const totalBytes = (data?.files ?? []).reduce((sum, f) => sum + (f.status === 'complete' ? f.sizeBytes : 0), 0);
-  const currentName = path[path.length - 1].name;
+  const currentName = error ? 'Folder not found' : path[path.length - 1].name;
 
   const newMenu = (
     <Dropdown
@@ -209,7 +235,7 @@ export function DrivePage() {
         <PageHeader
           title={currentName}
           description={
-            data ? (
+            error ? undefined : data ? (
               <>
                 {plural(folderCount, 'folder')}, {plural(fileCount, 'file')}
                 {totalBytes > 0 && <> · {formatBytes(totalBytes)}</>}. Drag files anywhere to upload.
@@ -231,13 +257,23 @@ export function DrivePage() {
           folders={data?.subfolders ?? []}
           files={data?.files ?? []}
           isLoading={isLoading}
-          error={error ? 'Failed to load this folder.' : undefined}
+          error={
+            error ? (
+              <div className="flex flex-col items-center gap-3 text-fg-muted">
+                <FolderX className="h-6 w-6 text-fg-subtle" strokeWidth={1.5} />
+                <span>{error instanceof ApiError && error.status === 404 ? "This folder doesn't exist anymore, or it's in the Bin." : 'Failed to load this folder.'}</span>
+                <Button size="sm" onClick={() => goTo(rootFolderId!)}>
+                  Back to My Drive
+                </Button>
+              </div>
+            ) : undefined
+          }
           empty={
             <EmptyState icon={path.length === 1 ? HardDrive : UploadCloud} title="This folder is empty">
               Drag files in, or type a name above to make a folder.
             </EmptyState>
           }
-          onOpenFolder={(folder) => setPath((p) => [...p, { id: folder.id, name: folder.name }])}
+          onOpenFolder={(folder) => goTo(folder.id, [...path, { id: folder.id, name: folder.name }])}
           onOpenFile={(file) => (getPreviewKind(file.name) ? setPreviewStart(file) : handleDownload(file))}
           onDownload={handleDownload}
           onShare={(entry) => setModal({ type: 'share', entry })}

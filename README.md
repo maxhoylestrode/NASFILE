@@ -38,7 +38,11 @@ folder/file is strictly scoped to its owner — a mismatched owner returns
 **404**, never 403, so an ID probe can't confirm something exists.
 
 - `GET /folders/:id` — lists the folder itself plus its direct subfolders
-  and files
+  and files; also returns `ancestors` (breadcrumb trail, root-most
+  first, ending with this folder) so a client can rebuild its location
+  from just an id. For someone browsing via a share, the trail is cut at
+  the folder that was shared with them, so it never reveals the names of
+  the owner's folders above it
 - `GET /files/storage` — `{ usedBytes }`, sum of the current user's
   completed files. No quota/cap exists yet — this is informational only.
 - `POST /folders` — `{ name, parentId }`, creates a folder under an
@@ -541,6 +545,15 @@ endpoint is unavailable the app quietly stays local-only.
 
 Migration `006_user_preferences.sql` is additive only: one new table
 (`user_preferences`, `user_id` PK, `ON DELETE CASCADE`).
+
+### Folder URLs
+
+The current folder lives in the URL: `/` is your root, `/drive/:id` any
+other folder, `/shared` and `/shared/:id` the same for shares. Refresh,
+back/forward and pasted links all land in the right place, and the
+breadcrumbs come from the server's `ancestors` (above). Note the SPA
+paths deliberately avoid `/folders/...`, which is an API route and would
+return JSON on a refresh instead of the app.
 
 ### Exposing MinIO for direct browser upload/download
 

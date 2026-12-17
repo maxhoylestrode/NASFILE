@@ -39,8 +39,16 @@ export interface DriveFile {
   deletedAt: string | null;
 }
 
+export interface FolderCrumb {
+  id: string;
+  name: string;
+  isRoot: boolean;
+}
+
 export interface FolderContents {
   folder: Folder;
+  /** Root-most first, ending with `folder`. Cut at the shared folder for non-owners. Absent on older servers. */
+  ancestors?: FolderCrumb[];
   subfolders: Folder[];
   files: DriveFile[];
 }
