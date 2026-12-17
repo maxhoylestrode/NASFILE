@@ -270,7 +270,7 @@ export function FileBrowser(props: FileBrowserProps) {
       return items;
     }
     const [entry] = entries;
-    const manageable = !readOnly && !(entry.kind === 'folder' && entry.item.isRoot);
+    const manageable = !readOnly && !(entry.kind === 'folder' && (entry.item.isRoot || entry.item.system === 'computers'));
     if (entry.kind === 'folder') {
       items.push({ label: 'Open', icon: FolderOpen, onClick: () => props.onOpenFolder(entry.item) });
     } else if (entry.item.status === 'complete') {
@@ -757,7 +757,7 @@ function Row({
 }) {
   const isFile = entry.kind === 'file';
   const pending = isFile && entry.item.status === 'pending';
-  const manageable = !readOnly && !(entry.kind === 'folder' && entry.item.isRoot);
+  const manageable = !readOnly && !(entry.kind === 'folder' && (entry.item.isRoot || entry.item.system === 'computers'));
   const drop = useDropTarget(dnd.accepts, dnd.onDrop);
 
   return (

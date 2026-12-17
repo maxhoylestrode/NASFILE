@@ -19,6 +19,8 @@ export default defineConfig({
       '/files': 'http://localhost:3000',
       '/shares': 'http://localhost:3000',
       '/me': 'http://localhost:3000',
+      '/devices': 'http://localhost:3000',
+      '/sync': 'http://localhost:3000',
       '/public': 'http://localhost:3000',
       '/manifest.webmanifest': 'http://localhost:3000',
       '/app-icon.png': 'http://localhost:3000',

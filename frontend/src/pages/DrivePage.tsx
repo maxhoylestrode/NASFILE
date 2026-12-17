@@ -66,6 +66,9 @@ export function DrivePage() {
     queryFn: () => api.getFolder(currentId),
   });
   const online = useOnline();
+  // "Computers" only holds one folder per device: nothing gets created or
+  // uploaded directly into it (the server refuses too).
+  const inComputersRoot = data?.folder.system === 'computers';
   // "Can't reach the server" covers both real offline and the NAS being
   // unreachable while the internet is fine: a failed fetch, not an HTTP
   // error, is what tells us (navigator.onLine alone isn't reliable).
@@ -154,6 +157,7 @@ export function DrivePage() {
   // handled by that row instead (it marks the event; see wasHandled).
   // dragenter/leave fire for every child element, so count depth.
   const currentNameRef = useRef('');
+  const computersRootRef = useRef(false);
   useEffect(() => {
     let depth = 0;
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -177,7 +181,7 @@ export function DrivePage() {
       setDragOver(false);
     };
     const onDrop = (e: DragEvent) => {
-      if (!hasFiles(e) || wasHandled(e)) return;
+      if (!hasFiles(e) || wasHandled(e) || computersRootRef.current) return;
       e.preventDefault();
       if (e.dataTransfer) void uploadItems(collectDroppedFiles(e.dataTransfer), currentId, currentNameRef.current);
     };
@@ -272,7 +276,8 @@ export function DrivePage() {
     error instanceof ApiError && error.status === 404 ? 'Folder not found' : path[path.length - 1].name;
   useEffect(() => {
     currentNameRef.current = currentName;
-  }, [currentName]);
+    computersRootRef.current = inComputersRoot;
+  }, [currentName, inComputersRoot]);
 
   // Toasts fade on their own after a few seconds.
   useEffect(() => {
@@ -329,7 +334,7 @@ export function DrivePage() {
     <>
       <AppShell
         crumbs={path.map((c) => ({ label: c.name, id: c.id, onClick: () => navigateTo(c.id) }))}
-        actions={newMenu}
+        actions={inComputersRoot ? undefined : newMenu}
         onDropItems={shellDrop}
       >
         <input
@@ -361,7 +366,8 @@ export function DrivePage() {
             error || unreachable ? undefined : data ? (
               <>
                 {plural(folderCount, 'folder')}, {plural(fileCount, 'file')}
-                {totalBytes > 0 && <> · {formatBytes(totalBytes)}</>}. Drag files anywhere to upload.
+                {totalBytes > 0 && <> · {formatBytes(totalBytes)}</>}.{' '}
+                {inComputersRoot ? 'One folder for each computer signed in to your drive.' : 'Drag files anywhere to upload.'}
               </>
             ) : (
               'Loading...'
@@ -405,15 +411,15 @@ export function DrivePage() {
           onRename={(entry) => setModal({ type: 'rename', entry })}
           onMove={(entries) => setModal({ type: 'move', entries })}
           onDelete={requestDelete}
-          onCreateFolder={(name) => runAction(() => api.createFolder(name, currentId))}
-          onUpload={() => fileInputRef.current?.click()}
+          onCreateFolder={inComputersRoot ? undefined : (name) => runAction(() => api.createFolder(name, currentId))}
+          onUpload={inComputersRoot ? undefined : () => fileInputRef.current?.click()}
           onCustomize={(folder) => setModal({ type: 'customize', folder })}
           onMoveInto={dropMove}
           onUploadInto={(pending, target) => void uploadItems(pending, target.id, target.name)}
         />
       </AppShell>
 
-      {dragOver && (
+      {dragOver && !inComputersRoot && (
         <div className="pointer-events-none fixed inset-0 z-40 animate-fade-in">
           <div className="absolute inset-2 rounded-2xl border-2 border-dashed border-accent/60 bg-accent/[0.03]" />
           <div className="absolute bottom-8 left-1/2 flex -translate-x-1/2 animate-slide-up items-center gap-2.5 rounded-full bg-fg px-4 py-2.5 text-sm font-medium text-canvas shadow-lg">

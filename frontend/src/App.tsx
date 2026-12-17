@@ -7,6 +7,7 @@ import { SharedWithMePage } from './pages/SharedWithMePage';
 import { AdminInvitesPage } from './pages/AdminInvitesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SharePage } from './pages/SharePage';
+import { LinkDevicePage } from './pages/LinkDevicePage';
 import { RequireAuth, RequireAdmin } from './components/RequireAuth';
 
 export default function App() {
@@ -53,6 +54,14 @@ export default function App() {
         element={
           <RequireAuth>
             <SharedWithMePage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/link"
+        element={
+          <RequireAuth>
+            <LinkDevicePage />
           </RequireAuth>
         }
       />

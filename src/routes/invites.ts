@@ -4,7 +4,7 @@ import { pool } from '../db';
 import { config } from '../config';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { validate } from '../middleware/validate';
-import { requireAuth, requireAdmin } from '../middleware/auth';
+import { requireAuth, requireAdmin, requireUserSession } from '../middleware/auth';
 import { inviteAcceptLimiter, perIpAuthLimiter } from '../middleware/rateLimit';
 import { generateInviteToken, hashInviteToken } from '../lib/inviteToken';
 import { hashPassword, isPasswordStrongEnough, MIN_PASSWORD_LENGTH } from '../lib/password';
@@ -20,6 +20,7 @@ const createInviteSchema = z.object({
 invitesRouter.post(
   '/',
   requireAuth,
+  requireUserSession,
   requireAdmin,
   validate(createInviteSchema),
   asyncHandler(async (req, res) => {

@@ -182,7 +182,13 @@ const putLinkSchema = linkTargetSchema.extend({
 async function assertOwnsTarget(resourceType: 'folder' | 'file', resourceId: string, userId: string) {
   if (resourceType === 'folder') {
     const folder = await getOwnedFolder(pool, resourceId, userId);
-    if (folder.is_root) throw new BadRequestError("Your whole drive can't be shared by link. Share a folder inside it instead.");
+    if (folder.is_root || folder.system === 'computers') {
+      throw new BadRequestError(
+        folder.is_root
+          ? "Your whole drive can't be shared by link. Share a folder inside it instead."
+          : "All your computers can't be shared by link at once. Share a folder inside one instead.",
+      );
+    }
   } else {
     await getOwnedFile(pool, resourceId, userId);
   }

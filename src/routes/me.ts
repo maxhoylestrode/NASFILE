@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { validate } from '../middleware/validate';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireUserSession } from '../middleware/auth';
 import { BadRequestError } from '../middleware/errors';
 
 export const meRouter = Router();
@@ -38,6 +38,7 @@ const putPreferencesSchema = z.object({
 // server never interprets the contents; the frontend validates on read.
 meRouter.put(
   '/preferences',
+  requireUserSession,
   validate(putPreferencesSchema),
   asyncHandler(async (req, res) => {
     const { preferences } = req.body as z.infer<typeof putPreferencesSchema>;

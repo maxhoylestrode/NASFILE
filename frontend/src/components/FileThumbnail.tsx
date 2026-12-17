@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Monitor, MonitorSmartphone } from 'lucide-react';
 import { api } from '../api/client';
 import { getFileInfo } from '../lib/fileIcons';
 import { getPreviewKind } from '../lib/mediaType';
@@ -38,6 +39,9 @@ function useThumbnail(file: DriveFile, enabled: boolean) {
 export interface FolderLook {
   icon?: string | null;
   color?: string | null;
+  /** My Computers: the Computers folder itself, and each device's folder. */
+  system?: 'computers' | null;
+  deviceId?: string | null;
 }
 
 /**
@@ -46,7 +50,9 @@ export interface FolderLook {
  * card's preview area).
  */
 export function FolderTile({ look, size = 'row', className }: { look?: FolderLook; size?: 'row' | 'sm' | 'card'; className?: string }) {
-  const Icon = (look?.icon && FOLDER_ICON_BY_KEY[look.icon]) || DefaultFolderIcon;
+  const Icon =
+    (look?.icon && FOLDER_ICON_BY_KEY[look.icon]) ||
+    (look?.system === 'computers' ? MonitorSmartphone : look?.deviceId ? Monitor : DefaultFolderIcon);
   const style = folderColorStyle(look?.color);
   const tinted = !!style;
   if (size === 'card') {

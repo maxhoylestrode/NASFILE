@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { HardDrive, Users, Trash2, Settings as SettingsIcon, UserPlus, LogOut, Database, type LucideIcon } from 'lucide-react';
+import { HardDrive, MonitorSmartphone, Users, Trash2, Settings as SettingsIcon, UserPlus, LogOut, Database, type LucideIcon } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api/client';
 import { formatBytes } from '../lib/format';
@@ -73,6 +73,12 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate, onDropToBin }: S
     queryFn: () => api.getStorageUsage(),
     staleTime: 30_000,
   });
+  // "Computers" only appears once a desktop app has created it.
+  const { data: computers } = useQuery({
+    queryKey: ['computers-folder'],
+    queryFn: () => api.getComputersFolder(),
+    staleTime: 60_000,
+  });
   const { data: trash } = useQuery({
     queryKey: ['trash'],
     queryFn: () => api.getTrash(),
@@ -95,6 +101,9 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate, onDropToBin }: S
         <div className="flex flex-col gap-0.5">
           <NavItem to="/" icon={HardDrive} label="My Drive" onNavigate={onNavigate} />
           <NavItem to="/shared" icon={Users} label="Shared with me" onNavigate={onNavigate} />
+          {computers?.folderId && (
+            <NavItem to={`/drive/${computers.folderId}`} icon={MonitorSmartphone} label="Computers" onNavigate={onNavigate} />
+          )}
           <NavItem to="/bin" icon={Trash2} label="Bin" count={binCount} onNavigate={onNavigate} onDropItems={onDropToBin} />
         </div>
 

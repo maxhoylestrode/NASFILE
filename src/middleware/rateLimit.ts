@@ -42,3 +42,21 @@ export const inviteAcceptLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: { code: 'RATE_LIMITED', message: 'Too many attempts, try again later' } },
 });
+
+/** Starting a device sign-in: a person does this rarely. */
+export const deviceLinkStartLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many sign-in attempts from this IP, try again later' } },
+});
+
+/** Polling for approval: an app checks every couple of seconds for up to 10 minutes. */
+export const deviceLinkPollLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { code: 'RATE_LIMITED', message: 'Polling too fast, slow down' } },
+});

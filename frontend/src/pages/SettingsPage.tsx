@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Sun,
   Moon,
@@ -17,6 +17,7 @@ import {
   List,
   LayoutGrid,
   MonitorDown,
+  Laptop,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
@@ -29,6 +30,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Button, Input, Segmented, Switch, cn } from '../components/ui';
 import { formatDate } from '../lib/format';
 import { InstallAppControl } from '../components/InstallApp';
+import { DevicesSection } from '../components/DevicesSection';
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'branding', label: 'Branding', icon: Type },
@@ -36,6 +38,7 @@ const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'layout', label: 'Layout', icon: LayoutPanelLeft },
   { id: 'files', label: 'Files', icon: Files },
   { id: 'app', label: 'App', icon: MonitorDown },
+  { id: 'devices', label: 'Devices', icon: Laptop },
   { id: 'account', label: 'Account', icon: User },
 ];
 
@@ -93,6 +96,11 @@ export function SettingsPage() {
     setHexDraft(s.accent === 'mono' ? '' : s.accent);
   }
 
+  // /settings#devices etc. scroll to that section on arrival.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (id) requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+  }, []);
   const [sample] = useState(() => new Date(Date.now() - 3 * 86400_000).toISOString());
 
   return (
@@ -389,6 +397,11 @@ export function SettingsPage() {
             >
               <InstallAppControl />
             </Row>
+          </Section>
+
+          {/* Devices */}
+          <Section id="devices" title="Devices" description="Desktop apps signed in to your drive. Signing one out stops it syncing immediately.">
+            <DevicesSection />
           </Section>
 
           {/* Account */}
