@@ -32,7 +32,7 @@ const CATEGORIES: { key: FileCategory; label: string; extensions: string[]; icon
   {
     key: 'archive',
     label: 'Archive',
-    extensions: ['zip', 'tar', 'gz', 'rar', '7z', 'iso', 'bz2', 'xz', 'dmg'],
+    extensions: ['zip', 'tar', 'gz', 'rar', '7z', 'iso', 'bz2', 'xz', 'dmg', 'jar', 'mrpack'],
     icon: FileArchive,
     color: 'text-amber-500',
   },

@@ -10,6 +10,7 @@ import { filesRouter } from './routes/files';
 import { sharesRouter } from './routes/shares';
 import { publicRouter } from './routes/public';
 import { meRouter } from './routes/me';
+import { sharePreviewTags } from './lib/sharePreview';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler';
 
 // Built frontend (npm run build inside frontend/) lands here. Serving it
@@ -69,12 +70,24 @@ export function createApp() {
   // its own Vite dev server (`npm run dev` in frontend/) with a proxy
   // back to this API instead — see frontend/vite.config.ts.
   if (fs.existsSync(path.join(FRONTEND_DIST, 'index.html'))) {
-    app.use(express.static(FRONTEND_DIST));
+    app.use(express.static(FRONTEND_DIST, { index: false }));
+    const indexHtml = fs.readFileSync(path.join(FRONTEND_DIST, 'index.html'), 'utf8');
+
+    // Public download pages get server-side OpenGraph tags so a link
+    // pasted into Discord etc. unfurls into a real preview card (link
+    // crawlers don't run the React app). The page itself is still the SPA.
+    app.get('/s/:token', async (req, res) => {
+      const tags = await sharePreviewTags(req.params.token);
+      const html = tags ? indexHtml.replace(/<title>[^<]*<\/title>/, tags) : indexHtml;
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(html);
+    });
+
     // SPA fallback: any GET that didn't match an API route or a real
     // static file is a client-side route (e.g. /login, /accept-invite) —
     // hand it index.html and let React Router take over.
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(FRONTEND_DIST, 'index.html'));
+      res.type('html').send(indexHtml);
     });
   } else {
     logger.warn(

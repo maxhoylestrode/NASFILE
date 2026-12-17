@@ -19,6 +19,7 @@ export default defineConfig({
       '/files': 'http://localhost:3000',
       '/shares': 'http://localhost:3000',
       '/me': 'http://localhost:3000',
+      '/public': 'http://localhost:3000',
       '/healthz': 'http://localhost:3000',
     },
   },

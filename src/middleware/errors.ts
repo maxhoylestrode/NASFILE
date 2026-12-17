@@ -38,3 +38,9 @@ export class ConflictError extends HttpError {
     super(409, 'CONFLICT', message);
   }
 }
+
+export class GoneError extends HttpError {
+  constructor(message = 'Gone') {
+    super(410, 'GONE', message);
+  }
+}

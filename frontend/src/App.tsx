@@ -6,6 +6,7 @@ import { BinPage } from './pages/BinPage';
 import { SharedWithMePage } from './pages/SharedWithMePage';
 import { AdminInvitesPage } from './pages/AdminInvitesPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SharePage } from './pages/SharePage';
 import { RequireAuth, RequireAdmin } from './components/RequireAuth';
 
 export default function App() {
@@ -13,6 +14,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/accept-invite" element={<AcceptInvitePage />} />
+      {/* Public download page for "anyone with the link" shares: no sign-in. */}
+      <Route path="/s/:token" element={<SharePage />} />
       <Route
         path="/"
         element={
