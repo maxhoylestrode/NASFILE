@@ -20,6 +20,7 @@ import type {
   PublicLinkInfo,
   SharedWithMeResponse,
   PreferencesResponse,
+  DesktopRelease,
 } from './types';
 import { clearSession, getAccessToken, getRefreshToken, saveAccessToken } from './tokenStore';
 
@@ -215,6 +216,7 @@ export const api = {
   decideDeviceLink: (code: string, decision: 'approve' | 'deny') =>
     request<{ status: string; name: string }>(`/devices/link/${encodeURIComponent(code)}/${decision}`, { method: 'POST' }),
   getComputersFolder: () => request<{ folderId: string | null }>('/sync/computers'),
+  getDesktopRelease: () => request<DesktopRelease>('/desktop/release'),
 
   getPreferences: () => request<PreferencesResponse>('/me/preferences'),
   putPreferences: (preferences: Record<string, unknown>) =>

@@ -26,6 +26,7 @@ function NavItem({
   count,
   onNavigate,
   onDropItems,
+  active: forcedActive,
 }: {
   to: string;
   icon: LucideIcon;
@@ -33,12 +34,15 @@ function NavItem({
   count?: number;
   onNavigate?: () => void;
   onDropItems?: () => void;
+  /** Overrides the URL-based guess (e.g. Computers vs My Drive, which share /drive/:id). */
+  active?: boolean;
 }) {
   const { pathname } = useLocation();
   const drop = useDropTarget((e) => !!onDropItems && isItemDrag(e), () => onDropItems?.());
   // Nested folder URLs (/drive/:id, /shared/:id) keep their section lit.
   const active =
-    pathname === to || (to === '/' && pathname.startsWith('/drive/')) || (to !== '/' && pathname.startsWith(`${to}/`));
+    forcedActive ??
+    (pathname === to || (to === '/' && pathname.startsWith('/drive/')) || (to !== '/' && pathname.startsWith(`${to}/`)));
   return (
     <Link
       to={to}
@@ -73,12 +77,25 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate, onDropToBin }: S
     queryFn: () => api.getStorageUsage(),
     staleTime: 30_000,
   });
-  // "Computers" only appears once a desktop app has created it.
+  // "Computers" is always there: the folder once a desktop app has
+  // created it, otherwise a page to get the app.
   const { data: computers } = useQuery({
     queryKey: ['computers-folder'],
     queryFn: () => api.getComputersFolder(),
     staleTime: 60_000,
   });
+  // Device folders live under Computers but share My Drive's /drive/:id
+  // URLs: light the right one from the open folder's breadcrumb trail.
+  const { pathname } = useLocation();
+  const openFolderId = pathname.match(/^\/drive\/([^/]+)/)?.[1];
+  const { data: openFolder } = useQuery({
+    queryKey: ['folder', openFolderId],
+    queryFn: () => api.getFolder(openFolderId!),
+    enabled: !!openFolderId,
+  });
+  const inComputers =
+    pathname === '/computers' ||
+    (!!openFolderId && !!computers?.folderId && (openFolderId === computers.folderId || openFolder?.ancestors?.[0]?.id === computers.folderId));
   const { data: trash } = useQuery({
     queryKey: ['trash'],
     queryFn: () => api.getTrash(),
@@ -99,11 +116,15 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate, onDropToBin }: S
       <nav className="scrollbar-thin flex-1 overflow-y-auto px-2.5 pb-4">
         <SectionLabel>Drive</SectionLabel>
         <div className="flex flex-col gap-0.5">
-          <NavItem to="/" icon={HardDrive} label="My Drive" onNavigate={onNavigate} />
+          <NavItem to="/" icon={HardDrive} label="My Drive" onNavigate={onNavigate} active={inComputers ? false : undefined} />
           <NavItem to="/shared" icon={Users} label="Shared with me" onNavigate={onNavigate} />
-          {computers?.folderId && (
-            <NavItem to={`/drive/${computers.folderId}`} icon={MonitorSmartphone} label="Computers" onNavigate={onNavigate} />
-          )}
+          <NavItem
+            to={computers?.folderId ? `/drive/${computers.folderId}` : '/computers'}
+            icon={MonitorSmartphone}
+            label="Computers"
+            onNavigate={onNavigate}
+            active={inComputers}
+          />
           <NavItem to="/bin" icon={Trash2} label="Bin" count={binCount} onNavigate={onNavigate} onDropItems={onDropToBin} />
         </div>
 

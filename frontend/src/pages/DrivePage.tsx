@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
 import { AppShell, PageHeader } from '../components/AppShell';
 import { OfflineNotice } from '../components/OfflineNotice';
+import { AddComputerButton } from '../components/GetRackNas';
 import { FileBrowser, type Entry } from '../components/FileBrowser';
 import { PromptModal } from '../components/PromptModal';
 import { MoveModal } from '../components/MoveModal';
@@ -334,7 +335,7 @@ export function DrivePage() {
     <>
       <AppShell
         crumbs={path.map((c) => ({ label: c.name, id: c.id, onClick: () => navigateTo(c.id) }))}
-        actions={inComputersRoot ? undefined : newMenu}
+        actions={inComputersRoot ? <AddComputerButton /> : newMenu}
         onDropItems={shellDrop}
       >
         <input

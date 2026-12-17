@@ -55,6 +55,15 @@ const envSchema = z.object({
 
   // Invites
   INVITE_TTL_HOURS: z.coerce.number().int().positive().default(72),
+
+  // Where the web app's "Download RackNAS" buttons get installers from:
+  // the GitHub repo whose Releases carry `racknas-v*` builds. Set to
+  // your fork to ship your own builds, or to an empty string to hide
+  // download links (the page then points at the build instructions).
+  RACKNAS_RELEASES_REPO: z
+    .string()
+    .regex(/^$|^[\w.-]+\/[\w.-]+$/, 'RACKNAS_RELEASES_REPO must look like owner/repo')
+    .default('maxhoylestrode/NASFILE'),
 });
 
 const parsed = envSchema.safeParse(process.env);

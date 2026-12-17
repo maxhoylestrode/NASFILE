@@ -13,12 +13,32 @@ never sees your password.
 
 ## Install
 
-Installers for Windows, macOS and Linux are built automatically from this
-folder:
+The easy way: open your drive in a browser and click **Computers** in the
+sidebar. It offers the right installer for the computer you're on, and
+shows the address to sign in with.
 
-- **Released versions:** the repo's GitHub Releases page.
+Otherwise, installers for Windows, macOS and Linux are built automatically
+from this folder:
+
+- **Released versions:** the repo's GitHub Releases page (tags
+  `racknas-v*`). That's also where the web app's download buttons point.
 - **Latest test build:** the Actions tab > "RackNAS desktop" > a run >
   *Artifacts*.
+
+### Publishing a release
+
+1. Set the version in `desktop/app/src-tauri/tauri.conf.json` (and
+   `desktop/Cargo.toml`), and merge that.
+2. On GitHub: **Actions > RackNAS desktop > Run workflow**, tick
+   **publish**, run it. It tests the engine, creates the release
+   `racknas-v<version>` and attaches the installers when the three builds
+   finish (about 15 minutes). Publishing a release by hand with a
+   `racknas-v...` tag does the same.
+
+Drives pick up a new release within an hour. A drive set up from a fork
+can point its download buttons at the fork's releases with
+`RACKNAS_RELEASES_REPO=you/your-fork` in `.env` (or `RACKNAS_RELEASES_REPO=`
+to hide them).
 
 | System | File |
 |---|---|

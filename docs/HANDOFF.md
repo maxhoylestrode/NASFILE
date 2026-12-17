@@ -91,6 +91,7 @@ a real running app boot, not just unit tests), and pushed to `main`.
 | Share links v2 (anyone-with-link for files + folders) | done | copyable links, expiry, download count, zip, `/s/:token` page with Discord preview, migration 007 |
 | Drag and drop (move, folder upload) + custom folder icons | done | undo toast, 3-file upload queue, migration 008 |
 | Installable web app (PWA) | done | branded manifest/icons from admin settings, minimal service worker, Install button |
+| Computers tab + RackNAS download from the web app | done | `GET /desktop/release`, `RACKNAS_RELEASES_REPO`; workflow publishes `racknas-v*` releases |
 | RackNAS two-way sync (phase 3) | done | engine `twoway.rs`, change-feed wake-ups, "Sync a folder from your drive"; server: `GET /sync/roots`, hash required on replace. No migration |
 | RackNAS desktop backup app (phase 2) | done | `desktop/`: Rust engine + CLI + Tauri app; installers via `.github/workflows/desktop.yml` |
 | Sync groundwork (phase 1): device sign-in, change feed, safe replace, My Computers | done | migration 009; desktop app is phase 2 |

@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { IconButton } from './ui';
 
@@ -21,7 +22,10 @@ export function Modal({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  // Portalled to <body>: a modal opened from inside something with a
+  // backdrop-filter or transform (the sticky header, say) would otherwise
+  // be positioned relative to that, not the window.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex animate-fade-in items-end justify-center bg-black/50 p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
       onMouseDown={onClose}
@@ -43,7 +47,8 @@ export function Modal({
         </div>
         <div className="px-5 pb-5 pt-3">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -50,7 +50,9 @@ file is edited in two places at once both versions are kept. You sign it in
 by approving a code in your browser, so it never sees your password, and
 you can sign it out from **Settings > Devices**.
 
-See [desktop/README.md](desktop/README.md) for downloads and details. There's
+To add a computer, open your drive in its browser and click **Computers**
+in the sidebar: it offers the right installer and shows the address to
+sign in with. See [desktop/README.md](desktop/README.md) for details. There's
 also a `racknas` command-line version for headless servers.
 
 ## What you need
