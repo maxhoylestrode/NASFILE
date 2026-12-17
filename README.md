@@ -31,20 +31,24 @@ else's cloud.
   [nightly clean-up](#recommended-nightly-clean-up)).
 - **Invite-only accounts**: nobody can sign up unless you send them an
   invite.
-- **Computer backups**: the RackNAS desktop app keeps folders on your
-  Windows, Mac or Linux computers backed up to the drive (see below).
+- **Computer backups and sync**: the RackNAS desktop app keeps folders on
+  your Windows, Mac or Linux computers backed up to the drive, or synced
+  two way between computers (see below).
 
 | Light mode, grid view | Sharing a folder | What people get from the link |
 |---|---|---|
 | ![Grid view](docs/images/drive-light.png) | ![Share dialog](docs/images/sharing.png) | ![Public download page](docs/images/share-page.png) |
 
-## Back up your computers: RackNAS
+## Back up and sync your computers: RackNAS
 
 **RackNAS** is the desktop app for Windows, macOS and Linux. Tick folders
 like Documents and Pictures, and they're kept backed up to your drive under
-**Computers / *your computer***, a few seconds after anything changes. You
-sign it in by approving a code in your browser, so it never sees your
-password, and you can sign it out from **Settings > Devices**.
+**Computers / *your computer***, a few seconds after anything changes.
+Switch a folder to **two-way sync** and open it on your laptop as well:
+edits on either computer, or on the website, reach the others, and if a
+file is edited in two places at once both versions are kept. You sign it in
+by approving a code in your browser, so it never sees your password, and
+you can sign it out from **Settings > Devices**.
 
 See [desktop/README.md](desktop/README.md) for downloads and details. There's
 also a `racknas` command-line version for headless servers.

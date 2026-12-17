@@ -15,8 +15,10 @@ pub mod engine;
 pub mod filter;
 pub mod signin;
 pub mod state;
+pub mod subscribe;
 pub mod sync;
+pub mod twoway;
 
 pub use api::Client;
-pub use config::{Backup, Config, FileTokenStore, TokenStore};
+pub use config::{Backup, Config, FileTokenStore, Mode, TokenStore};
 pub use engine::{spawn, Command, EngineHandle, Paths, Phase, Status};

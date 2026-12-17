@@ -113,11 +113,53 @@ impl State {
         Ok(())
     }
 
-    /// Forgets a directory and everything recorded under it.
+    /// Forgets a directory and everything recorded under it. (Prefix match
+    /// with substr, not LIKE: `_` and `%` are normal characters in names.)
     pub fn remove_dir_tree(&self, backup_id: &str, rel_path: &str) -> anyhow::Result<()> {
-        let prefix = format!("{rel_path}/%");
-        self.db().execute("DELETE FROM dirs WHERE backup_id = ?1 AND (rel_path = ?2 OR rel_path LIKE ?3)", params![backup_id, rel_path, prefix])?;
-        self.db().execute("DELETE FROM files WHERE backup_id = ?1 AND rel_path LIKE ?2", params![backup_id, prefix])?;
+        let db = self.db();
+        if rel_path.is_empty() {
+            db.execute("DELETE FROM dirs WHERE backup_id = ?1", [backup_id])?;
+            db.execute("DELETE FROM files WHERE backup_id = ?1", [backup_id])?;
+            return Ok(());
+        }
+        let prefix = format!("{rel_path}/");
+        db.execute(
+            "DELETE FROM dirs WHERE backup_id = ?1 AND (rel_path = ?2 OR substr(rel_path, 1, length(?3)) = ?3)",
+            params![backup_id, rel_path, prefix],
+        )?;
+        db.execute("DELETE FROM files WHERE backup_id = ?1 AND substr(rel_path, 1, length(?2)) = ?2", params![backup_id, prefix])?;
+        Ok(())
+    }
+
+    /// A folder was renamed/moved: re-key it and everything under it.
+    pub fn rename_tree(&self, backup_id: &str, from: &str, to: &str) -> anyhow::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let prefix = format!("{from}/");
+        tx.execute(
+            "UPDATE dirs SET rel_path = ?3 || substr(rel_path, length(?2) + 1)
+             WHERE backup_id = ?1 AND (rel_path = ?2 OR substr(rel_path, 1, length(?4)) = ?4)",
+            params![backup_id, from, to, prefix],
+        )?;
+        tx.execute(
+            "UPDATE files SET rel_path = ?3 || substr(rel_path, length(?2) + 1)
+             WHERE backup_id = ?1 AND substr(rel_path, 1, length(?4)) = ?4",
+            params![backup_id, from, to, prefix],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replaces the whole folder map (two-way sync rebuilds it from the
+    /// drive's own listing on every pass).
+    pub fn set_dirs(&self, backup_id: &str, dirs: &[(String, String)]) -> anyhow::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM dirs WHERE backup_id = ?1", [backup_id])?;
+        for (rel, id) in dirs {
+            tx.execute("INSERT INTO dirs (backup_id, rel_path, remote_id) VALUES (?1, ?2, ?3)", params![backup_id, rel, id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -134,5 +176,33 @@ impl State {
             [backup_id],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(rel: &str) -> FileEntry {
+        FileEntry { rel_path: rel.into(), size: 1, mtime_ns: 1, sha256: "x".into(), remote_id: rel.into(), remote_version: 1 }
+    }
+
+    #[test]
+    fn tree_ops_match_prefixes_literally() {
+        let dir = std::env::temp_dir().join(format!("racknas-state-{}", uuid::Uuid::new_v4()));
+        let s = State::open(&dir.join("s.db")).unwrap();
+        for rel in ["a_b/x", "aXb/y", "a_b2/z", "a_b"] {
+            s.put_file("b", &entry(rel)).unwrap();
+        }
+        s.put_dir("b", "a_b", "d1").unwrap();
+        s.put_dir("b", "aXb", "d2").unwrap();
+        s.rename_tree("b", "a_b", "new").unwrap();
+        let mut rels: Vec<String> = s.files("b").unwrap().into_iter().map(|e| e.rel_path).collect();
+        rels.sort();
+        assert_eq!(rels, ["aXb/y", "a_b", "a_b2/z", "new/x"]);
+        s.remove_dir_tree("b", "new").unwrap();
+        assert_eq!(s.files("b").unwrap().len(), 3);
+        assert_eq!(s.dirs("b").unwrap(), vec![("aXb".to_string(), "d2".to_string())]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

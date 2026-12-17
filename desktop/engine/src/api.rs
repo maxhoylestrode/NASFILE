@@ -66,6 +66,20 @@ pub struct RemoteFolder {
     pub version: i64,
     #[serde(default)]
     pub device_id: Option<String>,
+    #[serde(default)]
+    pub is_root: bool,
+    /// "computers" for the Computers folder.
+    #[serde(default)]
+    pub system: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Ancestor {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub is_root: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -82,10 +96,13 @@ pub struct RemoteFile {
     pub content_hash: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderContents {
     pub folder: RemoteFolder,
+    /// Breadcrumb trail, outermost first, ending with this folder.
+    #[serde(default)]
+    pub ancestors: Vec<Ancestor>,
     pub subfolders: Vec<RemoteFolder>,
     pub files: Vec<RemoteFile>,
 }
@@ -121,6 +138,37 @@ pub struct LinkPoll {
     pub token: Option<String>,
     #[serde(default)]
     pub device: Option<DeviceInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub cursor: i64,
+    pub folders: Vec<RemoteFolder>,
+    pub files: Vec<RemoteFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    #[serde(default)]
+    pub reset: bool,
+    pub changes: Vec<serde_json::Value>,
+    pub cursor: i64,
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Roots {
+    pub root_folder_id: Option<String>,
+    pub computers_folder_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadUrl {
+    url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -255,6 +303,54 @@ impl Client {
 
     pub async fn device_folder(&self) -> ApiResult<DeviceFolder> {
         self.send(self.req(reqwest::Method::POST, "/sync/device-folder")).await
+    }
+
+    // ---- sync ----------------------------------------------------------------
+    pub async fn roots(&self) -> ApiResult<Roots> {
+        self.send(self.req(reqwest::Method::GET, "/sync/roots")).await
+    }
+
+    /// Every live folder and complete file under `folder_id`, plus a cursor.
+    pub async fn snapshot(&self, folder_id: &str) -> ApiResult<Snapshot> {
+        self.send(self.req(reqwest::Method::GET, &format!("/sync/snapshot?folderId={folder_id}"))).await
+    }
+
+    /// Long-polls the change feed (waits up to `wait_secs` for something to change).
+    pub async fn changes(&self, cursor: i64, wait_secs: u32) -> ApiResult<Changes> {
+        let rb = self
+            .http
+            .get(format!("{}/sync/changes?cursor={cursor}&wait={wait_secs}&limit=1000", self.base))
+            .timeout(Duration::from_secs(wait_secs as u64 + 30));
+        let rb = match &self.token {
+            Some(t) => rb.header(AUTHORIZATION, format!("Bearer {t}")),
+            None => rb,
+        };
+        self.send(rb).await
+    }
+
+    /// Downloads a file's current contents to `dest`, returning its SHA-256.
+    pub async fn download(&self, file_id: &str, dest: &Path) -> ApiResult<(String, u64)> {
+        use futures_util::StreamExt;
+        use sha2::{Digest, Sha256};
+        use tokio::io::AsyncWriteExt;
+        let link: DownloadUrl = self.send(self.req(reqwest::Method::GET, &format!("/files/{file_id}/download"))).await?;
+        let res = self.upload_http.get(&link.url).send().await?;
+        if !res.status().is_success() {
+            return Err(ApiError::Server { status: res.status().as_u16(), code: "STORAGE".into(), message: format!("download failed: {}", res.status()) });
+        }
+        let mut out = tokio::fs::File::create(dest).await.map_err(|e| ApiError::Other(format!("can't write {}: {e}", dest.display())))?;
+        let mut hasher = Sha256::new();
+        let mut size = 0u64;
+        let mut stream = res.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            hasher.update(&chunk);
+            size += chunk.len() as u64;
+            out.write_all(&chunk).await.map_err(|e| ApiError::Other(e.to_string()))?;
+        }
+        out.flush().await.map_err(|e| ApiError::Other(e.to_string()))?;
+        out.sync_all().await.map_err(|e| ApiError::Other(e.to_string()))?;
+        Ok((hex::encode(hasher.finalize()), size))
     }
 
     // ---- folders -----------------------------------------------------------

@@ -6,6 +6,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// How a folder is kept in step with the drive.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// One way: this computer -> drive. The drive copy follows the computer.
+    #[default]
+    Backup,
+    /// Two way: changes on either side reach the other; clashes become
+    /// "conflicted copy" files, never silent overwrites.
+    Sync,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
@@ -18,6 +30,12 @@ pub struct Backup {
     pub remote_folder_id: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
+    #[serde(default)]
+    pub mode: Mode,
+    /// For folders synced *from* the drive (e.g. another computer's
+    /// Documents): where it lives on the drive, for display.
+    #[serde(default)]
+    pub remote_label: Option<String>,
 }
 
 fn yes() -> bool {

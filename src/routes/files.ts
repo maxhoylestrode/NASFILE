@@ -113,9 +113,12 @@ async function swapInReplacement(opts: {
 // POST /files/uploads — start an upload. Returns presigned PUT URLs for
 // every part; the client uploads parts directly to MinIO.
 //   New file:          { folderId, name, sizeBytes, mimeType?, contentHash? }
-//   Replace contents:  { replaceFileId, ifVersion, sizeBytes, mimeType?, contentHash? }
+//   Replace contents:  { replaceFileId, ifVersion, sizeBytes, mimeType?, contentHash }
 //     -> only succeeds if the file is still at `ifVersion` (else 409
 //        VERSION_CONFLICT), checked again when the upload completes.
+//        contentHash is required here: sync clients rely on "a file's
+//        hash only changes when its contents do" to tell an edit from a
+//        rename, so a replacement must never leave a stale or null hash.
 // Empty (0-byte) files are written immediately and come back with
 // `completed: true` and the finished file; there's nothing to upload.
 const initiateUploadSchema = z
@@ -134,6 +137,9 @@ const initiateUploadSchema = z
   })
   .refine((b) => (b.replaceFileId ? b.ifVersion !== undefined : b.folderId !== undefined && b.name !== undefined), {
     message: 'Give folderId and name for a new file, or replaceFileId and ifVersion to replace one',
+  })
+  .refine((b) => !b.replaceFileId || b.contentHash !== undefined, {
+    message: 'contentHash is required when replacing a file',
   });
 
 filesRouter.post(

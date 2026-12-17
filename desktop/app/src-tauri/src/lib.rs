@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use racknas_engine::{
-    api::{Client, LinkStart},
-    signin, Backup, Command, Config, EngineHandle, Paths, Phase, Status, TokenStore,
+    api::{Ancestor, Client, LinkStart, RemoteFolder, Roots},
+    signin,
+    subscribe::{self, RemotePick},
+    Backup, Command, Config, EngineHandle, Mode, Paths, Phase, Status, TokenStore,
 };
 use serde::Serialize;
 use tauri::{
@@ -189,9 +191,16 @@ fn add_folders(state: State<'_, AppState>, paths: Vec<PathBuf>) -> Result<Config
             return Err(format!("{} isn't a folder", p.display()));
         }
         if let Some(b) = cfg.backups.iter().find(|b| b.local_path == p || p.starts_with(&b.local_path) || b.local_path.starts_with(&p)) {
-            return Err(format!("{} overlaps {}, which is already backed up", p.display(), b.local_path.display()));
+            return Err(format!("{} overlaps {}, which is already backed up or synced", p.display(), b.local_path.display()));
         }
-        cfg.backups.push(Backup { id: uuid::Uuid::new_v4().to_string(), local_path: p, remote_folder_id: None, enabled: true });
+        cfg.backups.push(Backup {
+            id: uuid::Uuid::new_v4().to_string(),
+            local_path: p,
+            remote_folder_id: None,
+            enabled: true,
+            mode: Mode::Backup,
+            remote_label: None,
+        });
     }
     state.save(&cfg)?;
     Ok(cfg)
@@ -204,6 +213,82 @@ fn remove_folder(state: State<'_, AppState>, id: String) -> Result<Config, Strin
     cfg.backups.retain(|b| b.id != id);
     state.save(&cfg)?;
     Ok(cfg)
+}
+
+/// Backup (one way, this computer -> drive) or Sync (both ways).
+#[tauri::command]
+fn set_folder_mode(state: State<'_, AppState>, id: String, mode: Mode) -> Result<Config, String> {
+    let mut cfg = state.config();
+    let b = cfg.backups.iter_mut().find(|b| b.id == id).ok_or("That folder isn't set up here any more")?;
+    if mode == Mode::Backup && b.remote_label.is_some() {
+        return Err("This folder comes from your drive, so it can only sync both ways. Remove it to stop syncing.".into());
+    }
+    b.mode = mode;
+    state.save(&cfg)?;
+    Ok(cfg)
+}
+
+fn signed_in_client(state: &AppState) -> Result<(Client, Config), String> {
+    let cfg = state.config();
+    let token = state.tokens.get().map_err(|e| e.to_string())?.filter(|_| cfg.signed_in()).ok_or("Not signed in")?;
+    let api = Client::new(cfg.server_url.as_deref().unwrap_or_default(), Some(token)).map_err(|e| e.to_string())?;
+    Ok((api, cfg))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DriveListing {
+    folder: RemoteFolder,
+    ancestors: Vec<Ancestor>,
+    subfolders: Vec<RemoteFolder>,
+    files: usize,
+    /// Where you can start: My Drive and Computers.
+    roots: Roots,
+}
+
+/// A folder on the drive, for the "Sync a folder from your drive" picker.
+/// Without an id: My Drive.
+#[tauri::command]
+async fn browse_drive(state: State<'_, AppState>, folder_id: Option<String>) -> Result<DriveListing, String> {
+    let (api, _) = signed_in_client(&state)?;
+    let roots = api.roots().await.map_err(|e| e.to_string())?;
+    let id = folder_id.or_else(|| roots.root_folder_id.clone()).ok_or("Your drive has no folders yet")?;
+    let l = api.get_folder(&id).await.map_err(|e| e.to_string())?;
+    Ok(DriveListing { folder: l.folder, ancestors: l.ancestors, subfolders: l.subfolders, files: l.files.len(), roots })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickInfo {
+    pick: RemotePick,
+    suggested_path: PathBuf,
+}
+
+/// Checks a picked drive folder and suggests where it goes on this computer.
+#[tauri::command]
+async fn inspect_drive_folder(state: State<'_, AppState>, folder_id: String) -> Result<PickInfo, String> {
+    let (api, cfg) = signed_in_client(&state)?;
+    let pick = subscribe::inspect(&api, &cfg, &folder_id).await.map_err(|e| e.to_string())?;
+    let home = dirs::home_dir().ok_or("Can't find your home folder")?;
+    let suggested_path = subscribe::default_local_path(&home, &pick);
+    Ok(PickInfo { pick, suggested_path })
+}
+
+/// Starts syncing a drive folder into `local_path`, both ways.
+#[tauri::command]
+async fn subscribe_folder(state: State<'_, AppState>, folder_id: String, local_path: PathBuf) -> Result<Config, String> {
+    let (api, cfg) = signed_in_client(&state)?;
+    let pick = subscribe::inspect(&api, &cfg, &folder_id).await.map_err(|e| e.to_string())?;
+    let mut cfg = state.config();
+    subscribe::add_subscription(&mut cfg, &pick, &local_path).map_err(|e| e.to_string())?;
+    state.save(&cfg)?;
+    Ok(cfg)
+}
+
+/// Opens a synced/backed-up folder in Explorer/Finder/Files.
+#[tauri::command]
+fn open_local_folder(app: AppHandle, path: PathBuf) -> Result<(), String> {
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -273,7 +358,8 @@ fn status_line(s: &Status) -> String {
         Phase::Offline => "Can't reach your NAS".into(),
         Phase::Error => "Something needs attention".into(),
         Phase::Syncing => match &s.current {
-            Some(racknas_engine::sync::Event::Uploading { index, total, .. }) => format!("Backing up {index} of {total}"),
+            Some(racknas_engine::sync::Event::Uploading { index, total, .. }) => format!("Uploading {index} of {total}"),
+            Some(racknas_engine::sync::Event::Downloading { index, total, .. }) => format!("Downloading {index} of {total}"),
             _ => "Checking for changes".into(),
         },
         Phase::Idle => "Up to date".into(),
@@ -293,7 +379,7 @@ fn build_tray_menu(app: &AppHandle, status: &str, paused: bool) -> tauri::Result
     let open = MenuItem::with_id(app, "open", "Open RackNAS", true, None::<&str>)?;
     let web = MenuItem::with_id(app, "web", "Open in browser", true, None::<&str>)?;
     let now = MenuItem::with_id(app, "sync", "Back up now", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause", if paused { "Resume backups" } else { "Pause backups" }, true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", if paused { "Resume syncing" } else { "Pause syncing" }, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit RackNAS", true, None::<&str>)?;
     Menu::with_items(
         app,
@@ -400,6 +486,11 @@ pub fn run() {
             sign_in_wait,
             add_folders,
             remove_folder,
+            set_folder_mode,
+            browse_drive,
+            inspect_drive_folder,
+            subscribe_folder,
+            open_local_folder,
             set_mirror_deletes,
             sync_now,
             set_paused,

@@ -91,6 +91,7 @@ a real running app boot, not just unit tests), and pushed to `main`.
 | Share links v2 (anyone-with-link for files + folders) | done | copyable links, expiry, download count, zip, `/s/:token` page with Discord preview, migration 007 |
 | Drag and drop (move, folder upload) + custom folder icons | done | undo toast, 3-file upload queue, migration 008 |
 | Installable web app (PWA) | done | branded manifest/icons from admin settings, minimal service worker, Install button |
+| RackNAS two-way sync (phase 3) | done | engine `twoway.rs`, change-feed wake-ups, "Sync a folder from your drive"; server: `GET /sync/roots`, hash required on replace. No migration |
 | RackNAS desktop backup app (phase 2) | done | `desktop/`: Rust engine + CLI + Tauri app; installers via `.github/workflows/desktop.yml` |
 | Sync groundwork (phase 1): device sign-in, change feed, safe replace, My Computers | done | migration 009; desktop app is phase 2 |
 | Settings page + per-account sync | done | `/settings`, `GET/PUT /me/preferences`, migration 006 (additive) |
@@ -132,6 +133,15 @@ breakdown (migration, endpoints, the one bug caught during testing).
   homelab, worth tightening to the real frontend origin at some point.
 
 ## What's genuinely unverified
+
+Two-way sync (phase 3) was tested on Linux only: two real engine
+binaries against embedded Postgres + s3rver (47 checks), plus the Tauri
+app driven on a virtual display. Not yet tried on real Windows/macOS
+machines: Recycle Bin/Trash behaviour, case-insensitive name clashes and
+Windows-reserved names are implemented but only exercised by unit tests.
+One unexplained miss during manual testing (a Main PC edit not uploaded
+on the first `racknas sync`, fine on the second) couldn't be reproduced
+in 8 retries; the periodic rescan would cover it either way.
 
 Update (UI redesign v2): the sandbox now has a working headless
 Chromium. The redesign was screenshotted and clicked through at

@@ -18,7 +18,8 @@ const SKIP_NAMES: &[&str] = &[
     "__pycache__",
 ];
 
-const SKIP_PREFIXES: &[&str] = &["~$", ".~lock.", "._"];
+/// `.racknas-tmp-` is RackNAS's own in-progress downloads.
+const SKIP_PREFIXES: &[&str] = &["~$", ".~lock.", "._", ".racknas-tmp-"];
 
 const SKIP_SUFFIXES: &[&str] = &[".tmp", ".temp", ".crdownload", ".part", ".partial", ".download", ".swp", "~"];
 
