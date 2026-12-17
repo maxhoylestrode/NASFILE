@@ -1,131 +1,120 @@
-import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { HardDrive, Plus, FolderPlus, Upload as UploadIcon, UserPlus, Folder as FolderIcon, Trash2, Users, Database } from 'lucide-react';
+import { HardDrive, Users, Trash2, Settings as SettingsIcon, UserPlus, LogOut, Database, type LucideIcon } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api/client';
 import { formatBytes } from '../lib/format';
+import { useSettings } from '../settings/SettingsContext';
+import { Brand } from './Brand';
+import { cn, IconButton } from './ui';
 
 interface SidebarProps {
-  onNewFolder?: () => void;
-  onUploadClick?: () => void;
   isAdmin?: boolean;
-  /** Called whenever a nav destination is picked — lets the mobile drawer close itself. */
+  email?: string;
+  onLogout: () => void;
+  /** Called whenever a nav destination is picked: lets the mobile drawer close itself. */
   onNavigate?: () => void;
 }
 
-export function Sidebar({ onNewFolder, onUploadClick, isAdmin, onNavigate }: SidebarProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const location = useLocation();
+function NavItem({
+  to,
+  icon: Icon,
+  label,
+  count,
+  onNavigate,
+}: {
+  to: string;
+  icon: LucideIcon;
+  label: string;
+  count?: number;
+  onNavigate?: () => void;
+}) {
+  const { pathname } = useLocation();
+  // Nested folder URLs (/drive/:id, /shared/:id) keep their section lit.
+  const active =
+    pathname === to || (to === '/' && pathname.startsWith('/drive/')) || (to !== '/' && pathname.startsWith(`${to}/`));
+  return (
+    <Link
+      to={to}
+      onClick={onNavigate}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'group relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] font-medium transition-colors duration-150',
+        active ? 'bg-surface text-fg shadow-soft ring-1 ring-line' : 'text-fg-muted hover:bg-hover hover:text-fg',
+      )}
+    >
+      <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-fg' : 'text-fg-subtle group-hover:text-fg-muted')} strokeWidth={1.75} />
+      <span className="flex-1 truncate">{label}</span>
+      {count !== undefined && count > 0 && <span className="num text-[0.6875rem] text-fg-subtle">{count}</span>}
+    </Link>
+  );
+}
+
+function SectionLabel({ children }: { children: string }) {
+  return <div className="mb-1.5 mt-5 px-2.5 text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-fg-subtle">{children}</div>;
+}
+
+export function Sidebar({ isAdmin, email, onLogout, onNavigate }: SidebarProps) {
+  const { settings } = useSettings();
 
   const { data: storage } = useQuery({
     queryKey: ['storage'],
     queryFn: () => api.getStorageUsage(),
     staleTime: 30_000,
   });
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, [menuOpen]);
+  const { data: trash } = useQuery({
+    queryKey: ['trash'],
+    queryFn: () => api.getTrash(),
+    staleTime: 30_000,
+  });
+  const binCount = trash ? trash.folders.length + trash.files.length : undefined;
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white px-3 py-4 transition-colors duration-200 dark:border-slate-700 dark:bg-slate-800">
-      <div className="mb-5 flex items-center gap-2 px-2">
-        <HardDrive className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
-        <span className="text-lg font-semibold text-slate-900 dark:text-slate-100">Silo</span>
-      </div>
-
-      {(onNewFolder || onUploadClick) && (
-      <div ref={menuRef} className="relative mb-4">
-        <button
-          onClick={() => setMenuOpen((v) => !v)}
-          className="flex w-full items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm ring-1 ring-slate-200 transition-all duration-150 hover:shadow-md active:scale-[0.97] dark:bg-slate-700 dark:text-slate-100 dark:ring-slate-600"
-        >
-          <Plus className="h-5 w-5 text-indigo-600 dark:text-indigo-400" /> New
-        </button>
-        {menuOpen && (
-          <div className="absolute left-0 top-full z-20 mt-1 w-48 origin-top animate-slide-down overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-600 dark:bg-slate-700">
-            <button
-              onClick={() => {
-                setMenuOpen(false);
-                onNewFolder?.();
-              }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 transition-colors duration-100 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-600"
-            >
-              <FolderPlus className="h-4 w-4 text-slate-500 dark:text-slate-300" /> New folder
-            </button>
-            <button
-              onClick={() => {
-                setMenuOpen(false);
-                onUploadClick?.();
-              }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 transition-colors duration-100 hover:bg-slate-50 dark:text-slate-100 dark:hover:bg-slate-600"
-            >
-              <UploadIcon className="h-4 w-4 text-slate-500 dark:text-slate-300" /> Upload files
-            </button>
-          </div>
-        )}
-      </div>
-      )}
-
-      <nav className="flex flex-1 flex-col gap-0.5">
-        <Link
-          to="/"
-          onClick={onNavigate}
-          className={`flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-colors duration-150 ${
-            location.pathname === '/'
-              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300'
-              : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          <FolderIcon className="h-4 w-4" /> My Drive
-        </Link>
-        <Link
-          to="/shared"
-          onClick={onNavigate}
-          className={`flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-colors duration-150 ${
-            location.pathname === '/shared'
-              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300'
-              : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          <Users className="h-4 w-4" /> Shared with me
-        </Link>
-        <Link
-          to="/bin"
-          onClick={onNavigate}
-          className={`flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-colors duration-150 ${
-            location.pathname === '/bin'
-              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300'
-              : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          <Trash2 className="h-4 w-4" /> Bin
-        </Link>
-        {isAdmin && (
-          <Link
-            to="/admin/invites"
-            onClick={onNavigate}
-            className={`flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-700 ${
-              location.pathname === '/admin/invites'
-                ? 'text-indigo-700 dark:text-indigo-300'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <UserPlus className="h-4 w-4" /> Invites
+    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-sidebar transition-colors duration-200">
+      <div className="flex h-14 shrink-0 items-center px-3.5">
+        {settings.showBrand ? (
+          <Link to="/" onClick={onNavigate} className="min-w-0 rounded-lg outline-offset-4">
+            <Brand />
           </Link>
-        )}
+        ) : null}
+      </div>
+
+      <nav className="scrollbar-thin flex-1 overflow-y-auto px-2.5 pb-4">
+        <SectionLabel>Drive</SectionLabel>
+        <div className="flex flex-col gap-0.5">
+          <NavItem to="/" icon={HardDrive} label="My Drive" onNavigate={onNavigate} />
+          <NavItem to="/shared" icon={Users} label="Shared with me" onNavigate={onNavigate} />
+          <NavItem to="/bin" icon={Trash2} label="Bin" count={binCount} onNavigate={onNavigate} />
+        </div>
+
+        <SectionLabel>Controls</SectionLabel>
+        <div className="flex flex-col gap-0.5">
+          <NavItem to="/settings" icon={SettingsIcon} label="Settings" onNavigate={onNavigate} />
+          {isAdmin && <NavItem to="/admin/invites" icon={UserPlus} label="Invites" onNavigate={onNavigate} />}
+        </div>
       </nav>
 
-      <div className="mt-2 border-t border-slate-100 px-3 pt-3 dark:border-slate-700">
-        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <Database className="h-3.5 w-3.5 shrink-0" />
-          {storage ? <span>{formatBytes(storage.usedBytes)} used</span> : <span>—</span>}
+      <div className="shrink-0 space-y-2 p-2.5">
+        {settings.showStorageCard && (
+          <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-soft">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-fg-muted">
+              <Database className="h-4 w-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="num truncate text-[0.8125rem] font-medium text-fg">
+                {storage ? formatBytes(storage.usedBytes) : '...'}
+              </div>
+              <div className="truncate text-xs text-fg-subtle">Storage used</div>
+            </div>
+          </div>
+        )}
+        <div className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-fg text-[0.6875rem] font-semibold uppercase text-canvas">
+            {email?.[0] ?? '?'}
+          </div>
+          <span className="min-w-0 flex-1 truncate text-xs text-fg-muted" title={email}>
+            {email}
+          </span>
+          <IconButton icon={LogOut} label="Sign out" size="sm" onClick={onLogout} />
         </div>
       </div>
     </aside>

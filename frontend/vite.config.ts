@@ -17,6 +17,8 @@ export default defineConfig({
       '/invites': 'http://localhost:3000',
       '/folders': 'http://localhost:3000',
       '/files': 'http://localhost:3000',
+      '/shares': 'http://localhost:3000',
+      '/me': 'http://localhost:3000',
       '/healthz': 'http://localhost:3000',
     },
   },

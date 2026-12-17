@@ -195,6 +195,44 @@ export async function getAccessibleFile(client: Queryable, id: string, userId: s
   throw new NotFoundError('File not found');
 }
 
+/**
+ * Breadcrumb trail for a folder, root-most first, ending with the folder
+ * itself. The owner gets the full chain up to their root. Anyone else
+ * (browsing via a share) gets the chain cut at the highest ancestor that
+ * was actually shared with them, so a share never leaks the names of the
+ * owner's folders above it. Caller must already have checked access
+ * (getAccessibleFolder).
+ */
+export async function getFolderAncestors(
+  client: Queryable,
+  folder: FolderRow,
+  userId: string,
+): Promise<{ id: string; name: string; isRoot: boolean }[]> {
+  const { rows } = await client.query<{ id: string; name: string; is_root: boolean; shared: boolean }>(
+    `WITH RECURSIVE chain AS (
+       SELECT id, name, parent_id, is_root, 0 AS depth FROM folders WHERE id = $1
+       UNION ALL
+       SELECT f.id, f.name, f.parent_id, f.is_root, c.depth + 1 FROM folders f JOIN chain c ON f.id = c.parent_id
+     )
+     SELECT c.id, c.name, c.is_root,
+            EXISTS (
+              SELECT 1 FROM shares s
+              WHERE s.share_type = 'user' AND s.shared_with_user_id = $2 AND s.folder_id = c.id
+            ) AS shared
+     FROM chain c
+     ORDER BY c.depth DESC`,
+    [folder.id, userId],
+  );
+  let chain = rows;
+  if (folder.owner_id !== userId) {
+    const top = rows.findIndex((r) => r.shared);
+    // Access was already verified, so a shared ancestor exists; if it
+    // somehow doesn't, fall back to just the folder itself.
+    chain = top === -1 ? rows.slice(-1) : rows.slice(top);
+  }
+  return chain.map((r) => ({ id: r.id, name: r.name, isRoot: r.is_root }));
+}
+
 export function isUniqueViolation(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && (err as { code: string }).code === '23505';
 }

@@ -1,44 +1,54 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { List, LayoutGrid, FolderOpen, Download, Share2, Pencil, FolderInput, Trash2, Eye } from 'lucide-react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ChevronDown, FolderPlus, Plus, Upload, UploadCloud, HardDrive, FolderX } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { Breadcrumb } from '../components/Breadcrumb';
-import { ItemRow } from '../components/ItemRow';
+import { useSettings } from '../settings/SettingsContext';
+import { AppShell, PageHeader } from '../components/AppShell';
+import { FileBrowser, type Entry } from '../components/FileBrowser';
 import { PromptModal } from '../components/PromptModal';
 import { MoveModal } from '../components/MoveModal';
 import { ShareModal } from '../components/ShareModal';
 import { PreviewModal } from '../components/PreviewModal';
-import { AppShell } from '../components/AppShell';
-import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu';
-import { useViewMode } from '../lib/useViewMode';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { Alert, Button, Dropdown, EmptyState, MenuItem } from '../components/ui';
+import { formatBytes, plural } from '../lib/format';
 import { getPreviewKind, type PreviewKind } from '../lib/mediaType';
 import { startUpload } from '../upload/uploadManager';
-import type { DriveFile, Folder } from '../api/types';
+import type { DriveFile } from '../api/types';
+
+type Crumb = { id: string; name: string };
+
+/** URL for a folder: the root lives at /, everything else at /drive/:id. */
+function driveUrl(folderId: string, rootFolderId: string | null) {
+  return folderId === rootFolderId ? '/' : `/drive/${folderId}`;
+}
 
 type ModalState =
   | { type: 'new-folder' }
-  | { type: 'rename-folder'; folder: Folder }
-  | { type: 'rename-file'; file: DriveFile }
-  | { type: 'move-folder'; folder: Folder }
-  | { type: 'move-file'; file: DriveFile }
-  | { type: 'share-folder'; folder: Folder }
-  | { type: 'share-file'; file: DriveFile }
+  | { type: 'rename'; entry: Entry }
+  | { type: 'move'; entries: Entry[] }
+  | { type: 'share'; entry: Entry }
+  | { type: 'delete'; entries: Entry[] }
   | null;
 
-type ContextTarget = { x: number; y: number } & ({ kind: 'folder'; item: Folder } | { kind: 'file'; item: DriveFile });
+const deleteEntry = (e: Entry) => (e.kind === 'folder' ? api.deleteFolder(e.item.id) : api.deleteFile(e.item.id));
 
 export function DrivePage() {
   const { rootFolderId } = useAuth();
+  const { settings } = useSettings();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [view, setView] = useViewMode();
 
-  const [path, setPath] = useState<{ id: string; name: string }[]>([{ id: rootFolderId!, name: 'My Drive' }]);
-  const currentId = path[path.length - 1].id;
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { folderId } = useParams();
+  // The URL is the source of truth for where you are, so a refresh, a
+  // pasted link or the back button all land in the right folder.
+  const currentId = folderId ?? rootFolderId!;
   const [modal, setModal] = useState<ModalState>(null);
-  const [contextTarget, setContextTarget] = useState<ContextTarget | null>(null);
   const [previewStart, setPreviewStart] = useState<DriveFile | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -47,20 +57,35 @@ export function DrivePage() {
     queryFn: () => api.getFolder(currentId),
   });
 
+  // Breadcrumbs: the server's ancestor chain once loaded. Until then, use
+  // the trail handed over in history state when we navigated here by
+  // clicking (no flash of an empty breadcrumb), else just the root.
+  const stateCrumbs = (location.state as { crumbs?: Crumb[] } | null)?.crumbs;
+  const path: Crumb[] = data?.ancestors
+    ? data.ancestors.map((a) => ({ id: a.id, name: a.isRoot ? 'My Drive' : a.name }))
+    : stateCrumbs && stateCrumbs[stateCrumbs.length - 1]?.id === currentId
+      ? stateCrumbs
+      : currentId === rootFolderId
+        ? [{ id: currentId, name: 'My Drive' }]
+        : [{ id: rootFolderId!, name: 'My Drive' }, { id: currentId, name: data?.folder.name ?? '...' }];
+
+  const goTo = (id: string, crumbs?: Crumb[]) => navigate(driveUrl(id, rootFolderId), { state: { crumbs } });
+
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['folder', currentId] });
     queryClient.invalidateQueries({ queryKey: ['storage'] });
+    queryClient.invalidateQueries({ queryKey: ['trash'] });
   }, [queryClient, currentId]);
 
   const mediaItems: { file: DriveFile; kind: PreviewKind }[] = (data?.files ?? [])
+    .filter((f) => f.status === 'complete')
     .map((file) => {
       const kind = getPreviewKind(file.name);
       return kind ? { file, kind } : null;
     })
     .filter((x): x is { file: DriveFile; kind: PreviewKind } => x !== null);
 
-  const openFolder = (folder: Folder) => setPath((p) => [...p, { id: folder.id, name: folder.name }]);
-  const navigateTo = (id: string) => setPath((p) => p.slice(0, p.findIndex((c) => c.id === id) + 1));
+  const navigateTo = (id: string) => goTo(id, path.slice(0, path.findIndex((c) => c.id === id) + 1));
 
   const uploadFiles = useCallback(
     (files: FileList | File[]) => {
@@ -72,23 +97,39 @@ export function DrivePage() {
     [currentId, invalidate],
   );
 
+  // Drag files anywhere on the page to upload. dragenter/leave fire for
+  // every child element, so count depth instead of trusting a single leave.
   useEffect(() => {
-    const onDragOver = (e: DragEvent) => {
-      e.preventDefault();
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const onEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth++;
       setDragOver(true);
     };
-    const onDragLeave = () => setDragOver(false);
+    const onOver = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragOver(false);
+    };
     const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
       e.preventDefault();
+      depth = 0;
       setDragOver(false);
       if (e.dataTransfer?.files.length) uploadFiles(e.dataTransfer.files);
     };
-    window.addEventListener('dragover', onDragOver);
-    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('dragenter', onEnter);
+    window.addEventListener('dragover', onOver);
+    window.addEventListener('dragleave', onLeave);
     window.addEventListener('drop', onDrop);
     return () => {
-      window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('dragenter', onEnter);
+      window.removeEventListener('dragover', onOver);
+      window.removeEventListener('dragleave', onLeave);
       window.removeEventListener('drop', onDrop);
     };
   }, [uploadFiles]);
@@ -106,180 +147,154 @@ export function DrivePage() {
     setActionError(null);
     try {
       await fn();
-      invalidate();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Something went wrong');
       throw err;
+    } finally {
+      invalidate();
     }
   };
 
-  const openFolderContextMenu = (e: React.MouseEvent, item: Folder) => {
-    e.preventDefault();
-    setContextTarget({ kind: 'folder', item, x: e.clientX, y: e.clientY });
-  };
-  const openFileContextMenu = (e: React.MouseEvent, item: DriveFile) => {
-    e.preventDefault();
-    setContextTarget({ kind: 'file', item, x: e.clientX, y: e.clientY });
-  };
-
-  const contextMenuItems: ContextMenuItem[] = (() => {
-    if (!contextTarget) return [];
-    const { kind, item } = contextTarget;
-    const canManage = !(kind === 'folder' && item.isRoot);
-    const items: ContextMenuItem[] = [];
-
-    if (kind === 'folder') {
-      items.push({ label: 'Open', icon: FolderOpen, onClick: () => openFolder(item) });
-    } else {
-      const previewKind = getPreviewKind(item.name);
-      if (item.status === 'complete' && previewKind) {
-        items.push({ label: 'Preview', icon: Eye, onClick: () => setPreviewStart(item) });
-      }
-      if (item.status === 'complete') {
-        items.push({ label: 'Download', icon: Download, onClick: () => handleDownload(item) });
-      }
+  /** Runs one request per entry; reports how many failed instead of stopping at the first. */
+  const runForEach = async (entries: Entry[], fn: (e: Entry) => Promise<unknown>, verb: string) => {
+    const results = await Promise.allSettled(entries.map(fn));
+    invalidate();
+    const failed = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    if (failed.length > 0) {
+      const first = failed[0].reason;
+      const msg = first instanceof ApiError ? first.message : 'Something went wrong';
+      throw new Error(entries.length === 1 ? msg : `Couldn't ${verb} ${failed.length} of ${entries.length} items: ${msg}`);
     }
+  };
 
-    if (canManage) {
-      items.push({
-        label: 'Share',
-        icon: Share2,
-        onClick: () => setModal(kind === 'folder' ? { type: 'share-folder', folder: item } : { type: 'share-file', file: item }),
-      });
-      items.push({
-        label: 'Rename',
-        icon: Pencil,
-        onClick: () =>
-          setModal(kind === 'folder' ? { type: 'rename-folder', folder: item } : { type: 'rename-file', file: item }),
-      });
-      items.push({
-        label: 'Move',
-        icon: FolderInput,
-        onClick: () => setModal(kind === 'folder' ? { type: 'move-folder', folder: item } : { type: 'move-file', file: item }),
-      });
-      items.push({
-        label: 'Move to Bin',
-        icon: Trash2,
-        danger: true,
-        onClick: () => runAction(() => (kind === 'folder' ? api.deleteFolder(item.id) : api.deleteFile(item.id))),
-      });
+  const requestDelete = (entries: Entry[]) => {
+    if (settings.confirmBin) {
+      setModal({ type: 'delete', entries });
+      return;
     }
+    runForEach(entries, deleteEntry, 'move').catch((err: Error) => setActionError(err.message));
+  };
 
-    return items;
-  })();
+  const folderCount = data?.subfolders.length ?? 0;
+  const fileCount = data?.files.length ?? 0;
+  const totalBytes = (data?.files ?? []).reduce((sum, f) => sum + (f.status === 'complete' ? f.sizeBytes : 0), 0);
+  const currentName = error ? 'Folder not found' : path[path.length - 1].name;
+
+  const newMenu = (
+    <Dropdown
+      width="w-48"
+      trigger={({ toggle }) => (
+        <Button variant="primary" size="sm" icon={Plus} onClick={toggle}>
+          New
+          <ChevronDown className="-mr-0.5 h-3.5 w-3.5 opacity-60" />
+        </Button>
+      )}
+    >
+      {(close) => (
+        <>
+          <MenuItem
+            icon={FolderPlus}
+            onClick={() => {
+              close();
+              setModal({ type: 'new-folder' });
+            }}
+          >
+            New folder
+          </MenuItem>
+          <MenuItem
+            icon={Upload}
+            onClick={() => {
+              close();
+              fileInputRef.current?.click();
+            }}
+          >
+            Upload files
+          </MenuItem>
+        </>
+      )}
+    </Dropdown>
+  );
 
   return (
     <>
-    <AppShell onNewFolder={() => setModal({ type: 'new-folder' })} onUploadClick={() => fileInputRef.current?.click()}>
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <Breadcrumb path={path} onNavigate={navigateTo} />
-              <div className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200 p-0.5 dark:border-slate-700">
-                <button
-                  title="List view"
-                  onClick={() => setView('list')}
-                  className={`rounded p-1.5 transition-colors duration-150 ${
-                    view === 'list'
-                      ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400'
-                      : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <List className="h-4 w-4" />
-                </button>
-                <button
-                  title="Grid view"
-                  onClick={() => setView('grid')}
-                  className={`rounded p-1.5 transition-colors duration-150 ${
-                    view === 'grid'
-                      ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400'
-                      : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <LayoutGrid className="h-4 w-4" />
-                </button>
+      <AppShell
+        crumbs={path.map((c) => ({ label: c.name, onClick: () => navigateTo(c.id) }))}
+        actions={newMenu}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) uploadFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
+        <PageHeader
+          title={currentName}
+          description={
+            error ? undefined : data ? (
+              <>
+                {plural(folderCount, 'folder')}, {plural(fileCount, 'file')}
+                {totalBytes > 0 && <> · {formatBytes(totalBytes)}</>}. Drag files anywhere to upload.
+              </>
+            ) : (
+              'Loading...'
+            )
+          }
+        />
+
+        {actionError && (
+          <div className="mb-4">
+            <Alert onDismiss={() => setActionError(null)}>{actionError}</Alert>
+          </div>
+        )}
+
+        <FileBrowser
+          resetKey={currentId}
+          folders={data?.subfolders ?? []}
+          files={data?.files ?? []}
+          isLoading={isLoading}
+          error={
+            error ? (
+              <div className="flex flex-col items-center gap-3 text-fg-muted">
+                <FolderX className="h-6 w-6 text-fg-subtle" strokeWidth={1.5} />
+                <span>{error instanceof ApiError && error.status === 404 ? "This folder doesn't exist anymore, or it's in the Bin." : 'Failed to load this folder.'}</span>
+                <Button size="sm" onClick={() => goTo(rootFolderId!)}>
+                  Back to My Drive
+                </Button>
               </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => e.target.files && uploadFiles(e.target.files)}
-              />
-            </div>
-
-            {actionError && (
-              <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
-                {actionError}
-              </p>
-            )}
-
-            <div className="animate-fade-in rounded-lg border border-slate-200 bg-white transition-colors duration-200 dark:border-slate-700 dark:bg-slate-800">
-              {isLoading && <p className="p-6 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</p>}
-              {error && (
-                <p className="p-6 text-center text-sm text-red-600 dark:text-red-400">Failed to load this folder.</p>
-              )}
-              {data && data.subfolders.length === 0 && data.files.length === 0 && (
-                <p className="p-10 text-center text-sm text-slate-400 dark:text-slate-500">
-                  Empty — drag files in, or use New.
-                </p>
-              )}
-              {data && (data.subfolders.length > 0 || data.files.length > 0) && (
-                <div
-                  className={
-                    view === 'grid'
-                      ? 'grid grid-cols-3 gap-1 p-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6'
-                      : 'p-2'
-                  }
-                >
-                  {data.subfolders.map((folder) => (
-                    <ItemRow
-                      key={folder.id}
-                      kind="folder"
-                      item={folder}
-                      view={view}
-                      onOpen={() => openFolder(folder)}
-                      onRename={() => setModal({ type: 'rename-folder', folder })}
-                      onMove={() => setModal({ type: 'move-folder', folder })}
-                      onDelete={() => runAction(() => api.deleteFolder(folder.id))}
-                      onShare={() => setModal({ type: 'share-folder', folder })}
-                      onContextMenu={(e) => openFolderContextMenu(e, folder)}
-                    />
-                  ))}
-                  {data.files.map((file) => {
-                    const previewKind = getPreviewKind(file.name);
-                    return (
-                      <ItemRow
-                        key={file.id}
-                        kind="file"
-                        item={file}
-                        view={view}
-                        onDownload={() => handleDownload(file)}
-                        onPreview={previewKind ? () => setPreviewStart(file) : undefined}
-                        onRename={() => setModal({ type: 'rename-file', file })}
-                        onMove={() => setModal({ type: 'move-file', file })}
-                        onDelete={() => runAction(() => api.deleteFile(file.id))}
-                        onShare={() => setModal({ type: 'share-file', file })}
-                        onContextMenu={(e) => openFileContextMenu(e, file)}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-    </AppShell>
+            ) : undefined
+          }
+          empty={
+            <EmptyState icon={path.length === 1 ? HardDrive : UploadCloud} title="This folder is empty">
+              Drag files in, or type a name above to make a folder.
+            </EmptyState>
+          }
+          onOpenFolder={(folder) => goTo(folder.id, [...path, { id: folder.id, name: folder.name }])}
+          onOpenFile={(file) => (getPreviewKind(file.name) ? setPreviewStart(file) : handleDownload(file))}
+          onDownload={handleDownload}
+          onShare={(entry) => setModal({ type: 'share', entry })}
+          onRename={(entry) => setModal({ type: 'rename', entry })}
+          onMove={(entries) => setModal({ type: 'move', entries })}
+          onDelete={requestDelete}
+          onCreateFolder={(name) => runAction(() => api.createFolder(name, currentId))}
+          onUpload={() => fileInputRef.current?.click()}
+        />
+      </AppShell>
 
       {dragOver && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex animate-fade-in items-center justify-center border-4 border-dashed border-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/60">
-          <p className="animate-scale-in text-lg font-medium text-indigo-700 dark:text-indigo-300">Drop to upload</p>
+        <div className="pointer-events-none fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-canvas/70 p-6 backdrop-blur-sm">
+          <div className="flex h-full w-full animate-scale-in flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-fg-subtle">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-surface shadow-soft">
+              <UploadCloud className="h-6 w-6 text-fg" strokeWidth={1.75} />
+            </div>
+            <p className="text-lg font-semibold tracking-tight text-fg">Drop to upload</p>
+            <p className="text-sm text-fg-muted">Into {currentName}</p>
+          </div>
         </div>
-      )}
-
-      {contextTarget && (
-        <ContextMenu
-          x={contextTarget.x}
-          y={contextTarget.y}
-          items={contextMenuItems}
-          onClose={() => setContextTarget(null)}
-        />
       )}
 
       {previewStart && (
@@ -302,54 +317,53 @@ export function DrivePage() {
           onSubmit={(name) => runAction(() => api.createFolder(name, currentId))}
         />
       )}
-      {modal?.type === 'rename-folder' && (
+      {modal?.type === 'rename' && (
         <PromptModal
-          title="Rename folder"
-          label="Folder name"
-          initialValue={modal.folder.name}
+          title={modal.entry.kind === 'folder' ? 'Rename folder' : 'Rename file'}
+          label="Name"
+          initialValue={modal.entry.item.name}
           onClose={() => setModal(null)}
-          onSubmit={(name) => runAction(() => api.renameFolder(modal.folder.id, name))}
+          onSubmit={(name) =>
+            runAction(() =>
+              modal.entry.kind === 'folder' ? api.renameFolder(modal.entry.item.id, name) : api.renameFile(modal.entry.item.id, name),
+            )
+          }
         />
       )}
-      {modal?.type === 'rename-file' && (
-        <PromptModal
-          title="Rename file"
-          label="File name"
-          initialValue={modal.file.name}
-          onClose={() => setModal(null)}
-          onSubmit={(name) => runAction(() => api.renameFile(modal.file.id, name))}
-        />
-      )}
-      {modal?.type === 'move-folder' && (
+      {modal?.type === 'move' && (
         <MoveModal
-          title={`Move "${modal.folder.name}"`}
+          title={modal.entries.length === 1 ? `Move "${modal.entries[0].item.name}"` : `Move ${modal.entries.length} items`}
           rootFolderId={rootFolderId!}
-          disabledIds={[modal.folder.id]}
+          disabledIds={modal.entries.filter((e) => e.kind === 'folder').map((e) => e.item.id)}
           onClose={() => setModal(null)}
-          onMove={(destId) => runAction(() => api.moveFolder(modal.folder.id, destId))}
+          onMove={(destId) =>
+            runForEach(
+              modal.entries,
+              (e) => (e.kind === 'folder' ? api.moveFolder(e.item.id, destId) : api.moveFile(e.item.id, destId)),
+              'move',
+            )
+          }
         />
       )}
-      {modal?.type === 'move-file' && (
-        <MoveModal
-          title={`Move "${modal.file.name}"`}
-          rootFolderId={rootFolderId!}
+      {modal?.type === 'delete' && (
+        <ConfirmDialog
+          title="Move to Bin"
+          message={
+            modal.entries.length === 1
+              ? `Move "${modal.entries[0].item.name}" to the Bin? You can restore it from there.`
+              : `Move ${modal.entries.length} items to the Bin? You can restore them from there.`
+          }
+          confirmLabel="Move to Bin"
+          danger
           onClose={() => setModal(null)}
-          onMove={(destId) => runAction(() => api.moveFile(modal.file.id, destId))}
+          onConfirm={() => runForEach(modal.entries, deleteEntry, 'move')}
         />
       )}
-      {modal?.type === 'share-folder' && (
+      {modal?.type === 'share' && (
         <ShareModal
-          resourceType="folder"
-          resourceId={modal.folder.id}
-          resourceName={modal.folder.name}
-          onClose={() => setModal(null)}
-        />
-      )}
-      {modal?.type === 'share-file' && (
-        <ShareModal
-          resourceType="file"
-          resourceId={modal.file.id}
-          resourceName={modal.file.name}
+          resourceType={modal.entry.kind}
+          resourceId={modal.entry.item.id}
+          resourceName={modal.entry.item.name}
           onClose={() => setModal(null)}
         />
       )}
