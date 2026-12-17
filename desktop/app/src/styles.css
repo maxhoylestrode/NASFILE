@@ -1,0 +1,82 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist-mono";
+
+/* Same design language as the Silo web app: neutral surfaces, one
+   accent, light/dark following the system. */
+:root {
+  --canvas: #fafafa;
+  --surface: #ffffff;
+  --subtle: #f4f4f5;
+  --hover: #f1f1f3;
+  --line: #e6e6e9;
+  --line-strong: #d4d4d8;
+  --fg: #0b0b0d;
+  --fg-muted: #55555e;
+  --fg-subtle: #8f8f99;
+  --accent: #0b0b0d;
+  --accent-fg: #ffffff;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --danger: #dc2626;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0e0e10;
+    --surface: #151517;
+    --subtle: #1c1c1f;
+    --hover: #1f1f23;
+    --line: #26262a;
+    --line-strong: #35353b;
+    --fg: #ededef;
+    --fg-muted: #a1a1aa;
+    --fg-subtle: #6e6e78;
+    --accent: #ededef;
+    --accent-fg: #0e0e10;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --danger: #f05252;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+}
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+input { user-select: text; }
+button:not(:disabled) { cursor: pointer; }
+:focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 60%, transparent); outline-offset: 2px; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+@keyframes fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.fade-up { animation: fade-up 220ms cubic-bezier(0.16, 1, 0.3, 1); }
