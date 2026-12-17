@@ -1,684 +1,253 @@
-# drive-clone
+# Silo
 
-Self-hosted Google Drive clone MVP for a homelab. Node.js/Express + TypeScript,
-Postgres, MinIO, invite-only JWT auth. Deployed behind Nginx Proxy Manager.
+**Your own Google Drive, on your own server.** Silo is a free, open-source,
+self-hosted file drive for a home server or NAS. Upload, organise, preview
+and share your files from any browser, with nothing stored on anyone
+else's cloud.
 
-> Picking this project back up? Start with
-> [`docs/HANDOFF.md`](docs/HANDOFF.md) — current live status, what's done,
-> what to check next. This README is the endpoint-level technical reference.
+![Silo in dark mode](docs/images/drive-dark.png)
 
-## Status
+## Features
 
-**Session 1 — done:** accounts, invites, auth.
-**Session 2 — done:** folder and file metadata CRUD.
-**Session 3 — done:** resumable multipart upload/download, direct
-browser-to-MinIO.
-**Session 4 — done:** React + Tailwind frontend, served from this same
-Express server.
-**Session 5 — done:** visual redesign (Silo rebrand, dark mode), Storage
-view, Bin/Trash, Sharing (user-to-user + public links).
-**Session 6 — done:** second UI redesign, full-width layout, multi-select,
-and a Settings page with per-account synced customisation.
-- Postgres schema: `users`, `invites`, `folders`, `files` (folders/files form a
-  real parent/child tree; schema in `db/migrations/001_init.sql`)
-- argon2id password hashing
-- JWT access + refresh tokens
-- `POST /auth/login`, `POST /auth/refresh`
-- `POST /invites` (admin-only), `POST /invites/accept`
-- Invite tokens are single-use and stored only as a SHA-256 hash (never in
-  plaintext), same hygiene as passwords
-- Per-account and per-IP rate limiting on auth endpoints
-- Redacted structured logging (pino) — passwords, tokens, and hashes never
-  hit the log stream
+- **Files and folders**: upload anything (resumable, so big files survive a
+  dropped connection), drag and drop files *and whole folders* from your
+  computer, drag items onto folders to move them, multi-select, search,
+  filters, list and grid views.
+- **Previews**: photos and videos open in a built-in viewer, with
+  thumbnails generated on the server.
+- **Sharing**
+  - with **specific people** who have an account on your drive, or
+  - with **anyone with the link**: files or whole folders, no account
+    needed. Links get a clean download page (folders download as a
+    `.zip`), an optional expiry, a download counter, and a proper preview
+    card when pasted into Discord, Slack or iMessage.
+- **Make it yours**: name, logo, accent colour, light or dark theme,
+  font, density, plus custom icons and colours for folders.
+- **Installable app**: install it from Chrome or Edge (Windows, Mac,
+  Linux, Android) or add it to your iPhone home screen, and it opens in
+  its own window like a normal app.
+- **Bin**: deleted things go to the Bin first, so mistakes are easy to
+  undo. Old Bin items are cleared out after 30 days (see
+  [nightly clean-up](#recommended-nightly-clean-up)).
+- **Invite-only accounts**: nobody can sign up unless you send them an
+  invite.
 
-### Session 2 endpoints
+| Light mode, grid view | Sharing a folder | What people get from the link |
+|---|---|---|
+| ![Grid view](docs/images/drive-light.png) | ![Share dialog](docs/images/sharing.png) | ![Public download page](docs/images/share-page.png) |
 
-All require a valid access token (`Authorization: Bearer <token>`). Every
-folder/file is strictly scoped to its owner — a mismatched owner returns
-**404**, never 403, so an ID probe can't confirm something exists.
+## What you need
 
-- `GET /folders/:id` — lists the folder itself plus its direct subfolders
-  and files; also returns `ancestors` (breadcrumb trail, root-most
-  first, ending with this folder) so a client can rebuild its location
-  from just an id. For someone browsing via a share, the trail is cut at
-  the folder that was shared with them, so it never reveals the names of
-  the owner's folders above it
-- `GET /files/storage` — `{ usedBytes }`, sum of the current user's
-  completed files. No quota/cap exists yet — this is informational only.
-- `POST /folders` — `{ name, parentId }`, creates a folder under an
-  explicit parent
-- `PATCH /folders/:id` — `{ name?, parentId? }`, rename and/or move; blocks
-  moving a folder into its own subtree (walks the parent chain via a
-  recursive CTE) and blocks any modification of the per-user root folder
-- `DELETE /folders/:id` — **first call moves the folder (and everything
-  inside it) to the Bin.** A second `DELETE` on an already-trashed folder
-  is what actually removes it and its files' MinIO objects for good.
-  Blocked for the root folder, either way.
-- `POST /folders/:id/restore` — undoes a soft-delete for a folder and
-  everything trashed alongside it in the same batch. 409s if the
-  containing folder is also trashed (restore that first) or if something
-  with the same name already exists in the destination.
-- `GET /folders/trash/all` — everything currently in the Bin: one row per
-  trashed subtree root (a trashed folder's descendants aren't listed
-  separately), across both folders and files.
-- `PATCH /files/:id` — `{ name?, folderId? }`, rename and/or move to a
-  different folder
-- `DELETE /files/:id` — a still-pending upload is always removed outright
-  (nothing finished to preserve). A completed file's **first** `DELETE`
-  moves it to the Bin instead of touching MinIO; calling `DELETE` again
-  on an already-trashed file deletes the object and the row for good.
-- `POST /files/:id/restore` — undoes a soft-delete. 409s if the containing
-  folder is itself trashed (restore that first) or on a name collision.
+- **A computer to run it on**, on all the time: a home server, an old PC,
+  a mini PC or a NAS, running **Debian 12 or Ubuntu 22.04 or newer**,
+  64-bit (Intel/AMD, or ARM such as a Raspberry Pi 4/5 on a 64-bit OS).
+- **Storage**: a disk or folder for your files, e.g. `/mnt/storage`.
+- **A domain name** you control, with two addresses pointing at your
+  home connection, for example:
+  - `drive.example.com` for the app
+  - `s3.example.com` for file transfers (uploads and downloads go
+    straight to the storage server, which keeps big transfers fast)
+- **A reverse proxy that does HTTPS**, such as
+  [Nginx Proxy Manager](https://nginxproxymanager.com) or
+  [Caddy](https://caddyserver.com). HTTPS is required: logins and
+  installing the app both depend on it.
 
-Trashed items don't occupy their old name — you can create (or restore)
-something with the same name a trashed item had; the unique-name indexes
-on `folders`/`files` are `deleted_at IS NULL`-scoped. `npm run
-purge-trash` (cron-able, same pattern as `cleanup-stale-uploads` below)
-permanently removes anything that's been in the Bin longer than
-`TRASH_RETENTION_DAYS` (default 30).
+## Install
 
-Every account gets exactly one root folder (`is_root = true`,
-`parent_id IS NULL`), created at invite-acceptance time. `POST
-/auth/login` and `POST /invites/accept` both include `rootFolderId`
-in the response so a client always has a starting point. (`POST
-/auth/refresh` only re-issues an access token, so it omits it.)
+On the server, as a user with `sudo`:
 
-There's no way to create the very first user through the API (invites can
-only be created by an existing admin, and account creation only happens via
-invite acceptance) — see `npm run create-admin` below.
-
-## Frontend
-
-`frontend/` is a separate Vite + React + TypeScript + Tailwind app (no
-relation to the backend's build — its own `package.json`, its own
-`tsc`). It talks to the exact same endpoints documented below: login,
-folder/file CRUD, and the full resumable multipart upload flow with a
-real progress bar and cross-reload resume (re-select the same file after
-a crash/reload — see `docs/session-4-qa-checklist.md`).
-
-**Dev:** two processes. `npm run dev` here for the API (port 3000), and
-`npm --prefix frontend run dev` for the frontend (its own Vite dev
-server, default port 5173) — Vite proxies `/auth`, `/invites`,
-`/folders`, `/files` back to port 3000 (see `frontend/vite.config.ts`),
-so the browser only ever talks to one origin even in dev.
-
-**Production:** `npm run build:all` installs backend packages, builds the frontend first, then the
-backend. Express serves the built frontend as static files and falls
-back to `index.html` for client-side routes (`/login`, `/accept-invite`,
-etc.) — see the bottom of `src/app.ts`. One process, one Nginx Proxy
-Manager host for the whole app. MinIO still needs its own separate
-subdomain (see "Exposing MinIO" below) since upload/download bytes
-bypass this server entirely.
-
-**Deploying to a fresh server** (nothing installed yet but the OS):
-`sudo bash scripts/provision-server.sh`. Installs Node.js, real
-PostgreSQL, real MinIO (systemd units for both, following each project's
-own documented install method), creates a dedicated non-root
-`drive-clone` system user to actually run the app under, writes real
-generated credentials into `.env`, then hands off into `deploy.sh`
-below. Ends by printing exactly what to put into your reverse proxy —
-domain → `<this box's LAN IP>:3000` for the app, another domain →
-`<LAN IP>:9000` for MinIO. Doesn't touch a reverse proxy itself (assumes
-you're running one elsewhere, e.g. Nginx Proxy Manager on a different
-box) and won't touch the firewall without an explicit yes at that exact
-step — it detects your actual SSH port first rather than assuming 22, to
-avoid locking you out. **Only runs on Debian/Ubuntu** (apt-based).
-Root-only on purpose — it's doing real system-level installs.
-
-**Deploying where Postgres/MinIO already exist:** `bash scripts/deploy.sh`
-from the repo root (no root needed). Generates real JWT secrets, checks
-the rest of `.env` isn't still placeholder values, builds both frontend
-and backend, runs migrations, optionally creates the admin account and a
-systemd unit (`deploy/drive-clone.service`) — prints the `sudo systemctl`
-commands rather than running them itself, since it doesn't assume root.
-`provision-server.sh` calls this automatically as its last step.
-
-If `frontend/dist` doesn't exist (frontend never built), the server logs
-a warning at startup and runs API-only — nothing breaks, there's just no
-UI to serve.
-
-## Setup
-
-**System dependency:** `ffmpeg` must be installed on the host (used only
-for video thumbnail frame extraction — see "Thumbnails" below). Not
-needed for anything else the app does.
+**1. Download Silo.**
 
 ```bash
-npm install
-cp .env.example .env   # fill in real secrets/connection info
-npm run migrate
-npm run create-admin -- --email you@yourdomain.com --password 'a-strong-password'
-npm run build
-npm start
+sudo apt-get install -y git
 ```
 
-For local development: `npm run dev` (ts-node-dev, auto-restart).
+```bash
+sudo git clone https://github.com/maxhoylestrode/NASFILE.git /opt/drive-clone
+```
 
-### Environment variables
+**2. Run the installer.**
 
-See `.env.example`. Notably:
-- `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` — must each be ≥32 chars, distinct
-- `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` — default 15m / 30d
-- `MINIO_*` — bucket is created automatically at startup if it doesn't exist
-- `INVITE_TTL_HOURS` — default 72
-- `PUBLIC_APP_URL` — **required, no default** (e.g. `https://drive.yourdomain.com`).
-  Used to build the full `/public/:token` URL returned by the public-link
-  endpoints. `scripts/deploy.sh` fails loudly on its placeholder-check if
-  this is still unset.
-- `TRASH_RETENTION_DAYS` — default 30, used by `npm run purge-trash`
+```bash
+cd /opt/drive-clone && sudo bash scripts/provision-server.sh
+```
 
-## Conventions used throughout
+It installs everything Silo needs: Node.js, PostgreSQL (the database),
+MinIO (the file storage) and ffmpeg (video thumbnails). It also creates a
+dedicated `drive-clone` user to run Silo under, and generates all the
+passwords and secret keys for you. Along the way it asks:
 
-- Route handlers are wrapped in `asyncHandler` (`src/middleware/asyncHandler.ts`)
-  so rejected promises reach Express's error middleware instead of crashing.
-- Request bodies/params are validated with `zod` via the `validate()` middleware
-  (`src/middleware/validate.ts`), which replaces `req.body`/`req.params` with
-  the parsed (coerced) value.
-- `requireAuth` / `requireAdmin` (`src/middleware/auth.ts`) gate routes on a
-  valid access JWT and, where needed, `is_admin`.
-- Errors are thrown as typed subclasses of `HttpError`
-  (`src/middleware/errors.ts`) and rendered uniformly by the central error
-  handler as `{ error: { code, message } }`.
-- Ownership checks return **404**, not 403, when a resource exists but
-  belongs to someone else — avoids confirming existence to an attacker
-  probing IDs.
+- where to store your files (e.g. `/mnt/storage`)
+- your two addresses (`s3.example.com` and `drive.example.com`)
+- the email and password for your **admin account**
+- whether to start Silo automatically on boot (say **yes**)
+- whether to turn on the firewall (optional; read the prompt carefully)
 
-## Known limitations (by design, for now)
+It's safe to run again if anything fails partway through: it skips what's
+already done.
 
-- Refresh tokens are stateless JWTs with no server-side revocation list —
-  there's no way to invalidate one before it expires. Fine for a
-  single-operator homelab; would need a token table before adding
-  multi-device sign-out or "log out everywhere."
-- Sharing is view/download only — there's no in-app document editor, so
-  write access is never granted via a share, only via ownership.
-- Public links can't be password-protected yet (expiry is the only
-  extra control). Anyone holding a link can download.
+**3. Set up your reverse proxy** (next section).
 
-### Session 3: file upload/download
+**4. Sign in** at `https://drive.example.com` with the admin account. Then:
 
-**Note on the storage client:** Session 1 used the `minio` npm package
-for the one thing it needed (bucket bootstrap). Session 3 needs full
-multipart + presigned-URL control, where `@aws-sdk/client-s3` +
-`@aws-sdk/s3-request-presigner` have first-class, stable public APIs —
-`minio`'s lower-level multipart primitives aren't part of its documented
-public surface. `storage.ts` was rewritten around the AWS SDK
-accordingly; the `minio` dependency is gone. MinIO itself is unaffected —
-it's still just an S3-compatible object store, only the client library
-talking to it changed.
+- **Settings**: name it, pick a logo and colour, choose light or dark.
+- **Invites**: create invite links for anyone else who should have an
+  account.
 
-**Note on the API surface:** `serializeFile()` (`src/lib/dbHelpers.ts`)
-no longer includes `storageKey` in responses — it's internal MinIO
-bookkeeping and shouldn't have been client-visible in Session 2's
-metadata-only version either. Responses now include `status`
-(`'pending' | 'complete'`) instead.
+## Reverse proxy
 
+You need two proxy hosts, both with HTTPS. Replace `192.168.1.10` with
+your server's local IP address; the installer prints it at the end.
 
-Large files (tested up to the default 20GiB cap, using genuinely
-multi-part reassembly — not just a config value) upload via S3 multipart,
-**directly to MinIO** — bytes never pass through this Node server. This
-matters on a homelab box that's also running Postgres and MinIO itself:
-proxying a 20GB upload through Express would double your bandwidth and
-tie up a connection for as long as the transfer takes.
+| Address | Forward to | Notes |
+|---|---|---|
+| `drive.example.com` | `192.168.1.10:3000` | The app |
+| `s3.example.com` | `192.168.1.10:9000` | File transfers. Needs the extra settings below |
 
-**Upload flow:**
+**Nginx Proxy Manager**: create both proxy hosts and request an SSL
+certificate for each. On the `s3` host, open the **Advanced** tab and paste:
 
-1. `POST /files/uploads` — `{ folderId, name, sizeBytes, mimeType? }`.
-   Validates ownership and size (`413` over `MAX_UPLOAD_SIZE_BYTES`),
-   opens a multipart upload against MinIO, creates a `files` row with
-   `status: 'pending'`, and returns a presigned PUT URL for every part.
-2. Client uploads each part **directly to MinIO** using those URLs. If
-   the connection drops, only the failed part needs retrying — not the
-   whole file.
-3. `GET /files/uploads/:id` — the resume endpoint. Asks MinIO (via
-   `ListParts`) which parts have actually landed and returns fresh
-   presigned URLs for whatever's missing. A client that lost its local
-   progress entirely (crash, days-later reconnect) doesn't need to have
-   remembered anything — MinIO is the source of truth.
-4. `POST /files/uploads/:id/complete` — stitches the parts into the
-   final object. Accepts an optional `{ parts: [{ partNumber, eTag }] }`
-   body; if the client supplies its tracked list, that's used directly.
-   If omitted, the server calls `ListParts` itself and completes with
-   whatever MinIO reports — useful when the client doesn't trust its own
-   state. Flips the row to `status: 'complete'`.
-5. `DELETE /files/:id` on a still-pending upload aborts the multipart
-   upload in MinIO instead of trying to delete a finished object that
-   doesn't exist yet.
+```nginx
+client_max_body_size 0;
+proxy_read_timeout 3600s;
+proxy_send_timeout 3600s;
+```
 
-**Download:** `GET /files/:id/download` returns a presigned GET URL
-(`{ url, expiresInSeconds }`) — the client fetches directly from MinIO.
-Only works for `status: 'complete'` files.
+Without this, nginx rejects anything over 1 MB, so every upload fails.
+Don't add rules that rewrite the `Host` header or the path on the `s3`
+host: transfer links are signed for that exact address, and changing it
+breaks them with `SignatureDoesNotMatch`.
 
-**Stale upload cleanup:** an abandoned upload (initiated, never
-completed or deleted) leaves its uploaded-so-far parts sitting in MinIO
-indefinitely. `npm run cleanup-stale-uploads` aborts and removes any
-`pending` row older than `STALE_UPLOAD_CLEANUP_HOURS` (default 48h) —
-wire this up as a daily cron job / systemd timer.
+**Caddy**: this is the whole config. Caddy gets the HTTPS certificates
+itself and has no upload size limit by default.
 
-**Testing note:** the automated test suite runs against `s3rver`, a
-lightweight pure-JS S3-API test double, since this sandbox has neither
-root/Docker (can't install real MinIO) nor access to `dl.min.io` (network
-allowlist). s3rver correctly implements `CreateMultipartUpload`,
-presigned `UploadPart`, and `CompleteMultipartUpload` with a
-client-submitted parts list — verified with real HTTP PUTs of real
-random bytes and a byte-for-byte comparison of the reassembled object.
-It does **not** implement `ListParts` or `AbortMultipartUpload` (both
-return 405), so the resume endpoint, the complete-without-a-body
-fallback, and the abort-on-delete path could not be exercised
-automatically. Run `scripts/smoke-test-multipart.sh` once against your
-real deployed MinIO to verify those specifically — see the script header
-for usage.
+```caddy
+drive.example.com {
+	reverse_proxy 192.168.1.10:3000
+}
 
-### Session 4: frontend
+s3.example.com {
+	reverse_proxy 192.168.1.10:9000
+}
+```
 
-Stack: Vite, React 18, TypeScript, Tailwind v4 (CSS-based config via
-`@tailwindcss/vite`, no `tailwind.config.js` needed), React Router,
-TanStack Query, `lucide-react` for icons. No component library beyond
-that — deliberately minimal for a first pass, per your call to keep it
-"quick and simple" but on a stack worth building on.
+## Updating
 
-**Auth:** tokens live in `localStorage` (`frontend/src/api/tokenStore.ts`).
-The fetch wrapper (`frontend/src/api/client.ts`) auto-refreshes on a 401,
-coalescing concurrent refresh attempts into one request, and forces
-logout if the refresh token itself is dead.
+Run these on the server. Always run them as the `drive-clone` user (as
+shown), not as root.
 
-**Upload UI:** `frontend/src/upload/uploadManager.ts` drives the actual
-multipart flow — XHR (not `fetch`) for real upload-progress events,
-bounded concurrency (3 parts at once), per-part retry with backoff. State
-lives in `frontend/src/upload/uploadStore.ts`, a small external store
-(via `useSyncExternalStore`) persisted to `localStorage` so an in-progress
-upload survives a reload.
+```bash
+sudo -u drive-clone -H git -C /opt/drive-clone pull
+```
 
-**On resumability specifically** (the actual point of Session 3, carried
-through to the UI): a browser can't hold onto a `File` object across a
-reload — there's no getting around re-selecting the file. What resume
-actually buys you is not re-uploading bytes MinIO already has. On resume,
-the client doesn't trust its own stored progress — it calls `GET
-/files/uploads/:id`, the server asks MinIO via `ListParts`, and only the
-parts genuinely still missing get (re-)uploaded. See
-`docs/session-4-qa-checklist.md` for exactly how to test this — kill the
-tab mid-upload of something large, reopen, resume, confirm it doesn't
-restart from zero.
+```bash
+sudo -u drive-clone -H bash -c "cd /opt/drive-clone && npm run build:all && npm run migrate"
+```
 
-**Not done in this pass** (flagging rather than silently skipping):
-- No drag-and-drop *move* — moving is a folder-picker modal
-  (`MoveModal.tsx`), not drag-and-drop onto folders. Drag-and-drop *is*
-  wired up for uploads (drop anywhere on the drive view).
-- No breadcrumb persistence across a hard refresh — reloading mid-navigation
-  drops you back at "My Drive". The current folder's *contents* are still
-  correct, just the path trail resets.
-- Bucket CORS defaults to `AllowedOrigins: ['*']` (set in `storage.ts`
-  from Session 3) — fine for a single-user homelab, worth tightening to
-  your actual frontend origin once this is live.
+```bash
+sudo systemctl restart drive-clone
+```
 
-### Session 5: visual redesign, Storage view, Bin/Trash, Sharing
+Updates are written never to delete your data: database changes add new things rather than removing existing ones.
 
-**Rebrand:** display name changed to "Silo" (page title, sidebar brand
-text) — the repo, npm package, database, S3 bucket, and systemd service
-are all deliberately still named `drive-clone`, to avoid touching live
-infra naming for a cosmetic change.
+## Recommended: nightly clean-up
 
-**Theme system:** light/dark mode via a `.dark` class on `<html>`
-(`frontend/src/theme/ThemeContext.tsx`), toggled by the user or following
-`prefers-color-scheme` until an explicit choice is made, persisted to
-`localStorage`. An inline pre-paint script in `index.html` applies the
-class before React mounts, so there's no flash of the wrong theme.
+Two small jobs keep things tidy: emptying Bin items older than 30 days,
+and clearing out uploads that were abandoned halfway. Open the
+`drive-clone` user's schedule:
 
-**Storage view:** `GET /files/storage` — `{ usedBytes }`, sum of
-`size_bytes` across the current user's `status = 'complete'` files.
-Deliberately no fake quota or percentage bar — there's no cap to measure
-against yet.
+```bash
+sudo crontab -u drive-clone -e
+```
 
-**Bin/Trash:** every folder/file has a `deleted_at` column
-(`db/migrations/003_soft_delete.sql`). Deleting is two-step: the first
-`DELETE` soft-deletes (moves to the Bin, cascades to everything inside a
-folder); a second `DELETE` on an already-trashed item is what actually
-removes it, including its real MinIO object(s). `POST
-.../:id/restore` undoes a soft-delete; 409s if the containing folder is
-still trashed (restore that first) or if the name collides with
-something already at the destination. `GET /folders/trash/all` lists
-only trashed subtree *roots* — a trashed folder's already-trashed
-children aren't listed again separately. `npm run purge-trash`
-(cron-able) permanently sweeps anything past `TRASH_RETENTION_DAYS`.
-Unique-name indexes are `deleted_at IS NULL`-scoped, so a trashed item's
-old name is immediately reusable.
+and add these two lines:
 
-**Sharing** (`db/migrations/004_sharing.sql`, `src/routes/shares.ts`,
-`src/routes/public.ts`): view/download only, never write — there's no
-in-app editor, so a share can't grant more than ownership already
-implies. Two kinds:
+```cron
+15 3 * * * cd /opt/drive-clone && npm run --silent purge-trash
+45 3 * * * cd /opt/drive-clone && npm run --silent cleanup-stale-uploads
+```
 
-- **User-to-user.** Share a folder or file with another account by
-  email. Access to a shared folder is inherited by everything under
-  it — checked by walking up the `parent_id` chain (recursive CTE) to
-  see whether any ancestor folder has a `share_type = 'user'` row for
-  that recipient. Shared recipients can browse and download, never
-  rename/move/delete/upload — write routes still use the original
-  strict owner-only `getOwnedFolder`/`getOwnedFile` helpers, untouched.
-  Trashing a shared folder immediately revokes the recipient's access
-  (404); restoring it immediately restores access — the share row
-  itself survives the whole cycle.
-  - `POST /shares` — `{ resourceType: 'folder' | 'file', resourceId, email }`
-  - `DELETE /shares/:id` — revoke
-  - `GET /shares?resourceType=&resourceId=` — who a resource is shared
-    with, plus whether it has an active public link
-  - `GET /shares/with-me` — top-level items shared directly with you
-- **Public links ("anyone with the link")**: originally files-only
-  and shown once (hash-only storage). Superseded by the share-link
-  upgrade below; `GET /public/:token` still behaves the same for files,
-  so existing embeds keep working.
+## Backups
 
-**Copy embed code:** the frontend (`frontend/src/lib/embedCode.ts`)
-builds a ready-to-paste embed tag from the public link + the file's
-extension — `<img>` for images, `<iframe>` for PDFs, `<video>`/`<audio>`
-for those types, and a plain `<a href>` fallback (flagged as
-non-embeddable) for anything else, like Word docs, that browsers won't
-render inline from a URL.
+Silo keeps your data in three places. Back up all three:
 
-### In-app photo/video preview + thumbnails
+1. **The database** (folders, file names, accounts, shares):
 
-Clicking an image or video (in the drive view, grid view, right-click
-menu, or Shared with me) opens a full-screen preview instead of
-downloading — `frontend/src/components/PreviewModal.tsx` renders an
-`<img>` or `<video controls autoPlay>` using the same presigned URL a
-normal download uses (`Content-Disposition: attachment` doesn't stop a
-browser from loading it as an `<img>`/`<video>` subresource — that
-header only matters for top-level navigation). Everything else (PDF,
-audio, Word/Excel/etc.) still just downloads on click, unchanged.
-`frontend/src/lib/mediaType.ts` holds the single source of truth for
-which extensions get a native in-browser renderer — `embedCode.ts`
-imports from it too, instead of keeping its own copy of the same
-extension lists.
-
-The preview modal also supports arrow-key/click navigation through every
-other image/video in the same list (current folder, or the current
-Shared-with-me view) — `PreviewModal` takes an ordered `items` array plus
-a `startIndex` rather than a single file, wraps around at either end, and
-just swaps which player renders (`<img>` vs `<video>`) as you move
-between an image and a video. On touch devices you can also swipe
-left/right anywhere over the media to move prev/next — `onTouchStart`/
-`onTouchEnd` on the media container measure the horizontal distance
-between the two touch points and treat it as a swipe once it clears a
-50px threshold and is more horizontal than vertical (so a vertical
-scroll/pinch gesture isn't misread as navigation). For a video, a touch
-starting in roughly the bottom 56px of the frame is assumed to be a drag
-on the native scrub bar and is deliberately excluded from swipe
-handling, so dragging to seek doesn't accidentally jump to the next
-file.
-
-**Thumbnails** (`GET /files/:id/thumbnail-url`, `src/lib/thumbnails.ts`)
-are real server-generated images, not client-side scaling — deliberately
-chosen for reliability: a phone-shot video (e.g. iPhone HEVC `.mov`)
-doesn't reliably decode in every browser, but a real `ffmpeg` subprocess
-decodes it once, server-side, regardless of what's viewing it afterward.
-Images go through `sharp` (bundles libvips, no system dependency beyond
-the npm package); video frames are grabbed via `ffmpeg -ss 1 ... -frames:v
-1` (falls back to `-ss 0` for anything shorter than a second) — **this is
-the one new system dependency this feature needs; `ffmpeg` must be
-installed on the host** (see Setup above).
-
-Generation is on-demand and cached, not a batch job: the first request
-for a given file's thumbnail downloads the source object once, generates
-a small JPEG (`sharp`/`ffmpeg`), uploads it to MinIO next to the
-original, and flips `files.thumbnail_status` to `'ready'` — every
-request after that just re-presigns the already-generated object
-(single-digit milliseconds vs. tens-to-low-hundreds of ms for the actual
-generation). This also means existing files uploaded before this feature
-shipped get a thumbnail the first time anyone views them, with no
-backfill migration needed. A generation failure (corrupt file, exotic
-codec) is caught and recorded as `thumbnail_status = 'failed'` rather
-than surfacing an error — the frontend (`FileThumbnail.tsx`) just falls
-back to the plain file-type icon. Same access rule as download —
-`getAccessibleFile` (owner or a valid share) — so a thumbnail is visible
-anywhere the file itself would be, verified by sharing a file with a
-guest account and confirming their thumbnail request is blocked before
-the share exists and works after.
-
-Migration `005_thumbnails.sql` adds two nullable/defaulted columns to
-`files` (`thumbnail_status`, `thumbnail_key`) — additive only, no
-backfill, existing rows just start at `'none'`. Thumbnail objects are
-cleaned up alongside the original on permanent delete (`DELETE
-/files/:id` second call) and by `npm run purge-trash`, same pattern as
-the original object.
-
-**Memory:** opening a folder full of never-thumbnailed files fires one
-generation request per visible file. The source object is streamed
-straight into `sharp`/`ffmpeg` (`getObjectStream` in `storage.ts`) —
-never buffered whole in memory first — and `acquireThumbnailSlot` in
-`src/lib/thumbnails.ts` caps actual generation work at 2 concurrent
-regardless of how many requests land at once; everything past that just
-waits its turn. This exists because the first version buffered full
-source files (videos especially) in memory with no concurrency limit,
-which maxed out RAM on the real NAS the first time it ran against a
-real photo/video library — caught from real-world usage, not from
-sandbox testing, and reproduced in sandbox afterward (12 concurrent
-requests against 6 videos + 6 images, confirmed throttled to 2-at-a-time
-and all still succeeding) before being called fixed.
-
-### Mobile responsive layout
-
-Below the `md` breakpoint the sidebar becomes an off-canvas drawer
-instead of always eating ~240px of a phone-width screen: hidden by
-default (`-translate-x-full`, `fixed`), toggled open by a hamburger
-button in `TopBar.tsx` (`md:hidden`), dismissed by tapping the backdrop,
-picking a nav destination, or navigating to a different route — closing
-on route change is done as a render-time state adjustment (`if
-(location.pathname !== lastPathname) { ...; setNavOpen(false); }`)
-rather than a `useEffect`, since it's really a derived reset, not a
-synchronization with an external system, and doing it as an effect trips
-the `set-state-in-effect` lint rule for no benefit. At `md:` and above
-the drawer classes are overridden back to a normal in-flow
-`md:static md:translate-x-0` sidebar, unchanged from before.
-
-`frontend/src/components/AppShell.tsx` is a new shared shell (Sidebar +
-TopBar + scrollable main + UploadPanel) that `DrivePage`, `BinPage`,
-`SharedWithMePage`, and `AdminInvitesPage` all render into, instead of
-each page separately laying out its own Sidebar/TopBar/UploadPanel — the
-mobile-drawer logic and the `navOpen` state live in exactly one place.
-
-Two more touch-specific fixes: `ItemRow`'s per-row action icons
-(download/share/etc.) were hover-only (`opacity-0
-group-hover:opacity-100`), which is unreachable on a touchscreen — that
-row is now `hidden ... md:flex`, and a mobile-only "more" kebab button
-(`md:hidden`) opens the same context menu instead. `UploadPanel` was a
-fixed `w-80` pinned to the bottom-right, which overflowed a phone's
-width — it's now `left-4 right-4` (full width minus margins) below
-`sm:`, reverting to the original fixed `w-80` at `sm:` and up.
-
-### UI redesign + Settings (customisable branding/appearance)
-
-A full visual pass modelled on a dense, neutral "ops console" look
-(zinc greys, crisp borders, uppercase table headers, monospaced
-figures), in both light and dark. Everything colour-related goes
-through semantic CSS variables in `frontend/src/index.css`
-(`--canvas`, `--surface`, `--line`, `--fg`, `--accent`, ...), exposed
-to Tailwind as `bg-surface`, `text-fg-muted`, `border-line` etc., so
-theme, accent, font, corner radius, density and interface scale are
-all switchable at runtime with no rebuild.
-
-- **Full-width file view.** The old `max-w-4xl` cap is gone; lists and
-  the grid (`repeat(auto-fill, minmax(var(--card-min), 1fr))`) use the
-  whole window. "Contained" is still available as a setting.
-- **`FileBrowser.tsx`** is the one file list used by My Drive and
-  Shared with me: search (`/` to focus), type filter chips, sortable
-  column headers, a Columns menu, list/grid, inline "new folder" row,
-  multi-select (checkboxes, shift-click ranges, Ctrl/Cmd+A, Esc,
-  Delete) with a floating bulk bar (Move, Move to Bin).
-- **Settings page** (`/settings`): app name, tagline, logo, accent
-  colour (presets or any hex), theme (light/dark/system), font
-  (Inter/Geist/system, self-hosted via `@fontsource-variable`, no CDN),
-  interface size, corners, density, content width, default view, grid
-  size, visible columns, sort, date format, file extensions,
-  thumbnails, confirm-before-Bin, reduce motion.
-
-Settings live in `frontend/src/settings/`. They're cached in
-`localStorage` (`silo-settings`) so the first paint is already right
-(`index.html` applies theme/accent before React mounts) and synced per
-account through two new endpoints:
-
-- `GET /me/preferences`: `{ preferences, updatedAt }`, `preferences`
-  is `null` if the user has never saved any.
-- `PUT /me/preferences`: `{ preferences: {...} }`, replaces the whole
-  blob (last write wins). Must be a JSON object, max 16 KB.
-
-The server treats the blob as opaque; the frontend `sanitize()`s
-whatever it reads back against defaults, so an old or garbled blob
-can't break the UI and new settings never need a migration. On
-sign-in the server copy wins (that's what makes settings follow you
-to a new device); if the server has none yet, the device's current
-settings are pushed. Edits are pushed debounced (600 ms). If the
-endpoint is unavailable the app quietly stays local-only.
-
-Migration `006_user_preferences.sql` is additive only: one new table
-(`user_preferences`, `user_id` PK, `ON DELETE CASCADE`).
-
-### Folder URLs
-
-The current folder lives in the URL: `/` is your root, `/drive/:id` any
-other folder, `/shared` and `/shared/:id` the same for shares. Refresh,
-back/forward and pasted links all land in the right place, and the
-breadcrumbs come from the server's `ancestors` (above). Note the SPA
-paths deliberately avoid `/folders/...`, which is an API route and would
-return JSON on a refresh instead of the app.
-
-### Share links v2: "anyone with the link" for files and folders
-
-The share dialog now works like OneDrive/Google Drive: **General
-access** is either "Only people added" (accounts on this drive, as
-before) or "Anyone with the link". Built for dropping a download link
-in a Discord server.
-
-- **Files and folders.** A folder link lets visitors browse the subtree
-  (never above it) and download single files or **everything as a
-  .zip**.
-- **Copyable any time.** Migration `007_share_links.sql` adds a `token`
-  column so the owner can copy the link again later. Lookups still go
-  through `token_hash`. Trade-off, made on purpose: someone with a DB
-  dump could use live public links (they're public links anyway).
-  Pre-007 links have no stored token; they keep working and show as
-  "reset to get a copyable link".
-- **Optional expiry** (`expires_at`; expired links answer 410) and a
-  **download counter** (explicit downloads and zips only, not embeds).
-- **Download page** at `/s/:token`: a public SPA route branded with the
-  owner's saved name/logo/accent (only those cosmetic fields, never the
-  owner's email). Express injects OpenGraph tags into `index.html` for
-  that path (`src/lib/sharePreview.ts`), so the link unfurls into a card
-  in Discord with the name, size and the owner's accent as the side bar.
-- **Badges**: your own `GET /folders/:id` listing includes `sharing: {
-  link, people }` per item, shown as globe/people icons next to names.
-
-Owner endpoints (auth):
-- `PUT /shares/link`: `{ resourceType, resourceId, expiresAt? }`,
-  get-or-create; `expiresAt` (ISO or `null`) updates expiry. Your root
-  folder can't be linked.
-- `POST /shares/link/reset`: new token (old URL dies), count reset.
-- `DELETE /shares/link?resourceType=&resourceId=`: turn the link off.
-- `GET /shares?...` now also returns `publicLink` (url, rawUrl,
-  copyable, expiresAt, expired, downloadCount, createdAt).
-
-Public endpoints (no auth, `src/routes/public.ts`):
-- `GET /public/:token`: file link: 302 to an inline presigned URL
-  (embeds). Folder link: 302 to `/s/:token`.
-- `GET /public/:token/info[?folder=id]`: JSON for the download page.
-- `GET /public/:token/download[?file=id]`: 302 to an attachment
-  presigned URL; counts a download.
-- `GET /public/:token/zip[?folder=id]`: streams a zip straight from
-  MinIO through the app (stored, not deflated; one object at a time;
-  ZIP64 past 4 GB). Counts a download. This is the one public path
-  whose bytes go through Node rather than directly from MinIO.
-
-### Drag and drop, folder uploads, custom folder icons
-
-- **Move by dragging** (`frontend/src/lib/dragItems.ts`): drag a row or
-  card (or the whole selection) onto a folder, a breadcrumb (move up),
-  or Bin in the sidebar (delete, honouring "confirm before Bin"). A
-  toast offers **Undo** for moves. The dragged items live in module
-  state, not `dataTransfer`, because `dataTransfer` can't be read during
-  `dragover`; a custom MIME type keeps in-app drags apart from OS files.
-  HTML5 drag and drop doesn't exist on touch screens; Move in the menu
-  still covers phones.
-- **Drop from the computer**: anywhere uploads into the current folder,
-  onto a folder row uploads into that folder. Whole folders are walked
-  recursively and their structure recreated (`lib/folderUpload.ts`);
-  an existing folder with the same name is merged into, not duplicated.
-  "New > Upload folder" does the same through a folder picker.
-- **Upload queue**: `enqueueUpload` runs at most 3 files at once (each
-  file already runs 3 parts in parallel), so a 500-file folder doesn't
-  open 1500 connections. Failed uploads are now reported (e.g. "3 files
-  skipped because a file with that name is already there") instead of
-  failing silently.
-- **Custom folder icons/colours**: right-click > Customise. Migration
-  `008_folder_appearance.sql` adds nullable `folders.icon` / `.color`
-  holding short keys from `lib/folderStyles.tsx` (unknown keys fall back
-  to the default). `PATCH /folders/:id` accepts `icon`/`color` (string
-  or `null`); an appearance-only change doesn't bump `updated_at`. Shown
-  in lists, grid, Move dialog, Bin and public share pages.
-
-### Installable web app (PWA)
-
-The app can be installed from Chrome/Edge (Windows, Mac, Linux,
-Android) or added to the home screen from Safari (iPhone/iPad): own
-window, taskbar/Dock/home-screen icon, opens instantly.
-
-- `GET /manifest.webmanifest` and `GET /app-icon.png` are generated by
-  the server (`src/lib/appBranding.ts`) from the **instance branding**,
-  i.e. the first admin's saved name, logo and accent, so the installed
-  app is branded as your drive. Icons are rendered with `sharp` from the
-  lucide glyph on an accent-coloured tile, including a full-bleed
-  `maskable` variant for Android. `/app-icon.png` params are validated
-  (`size` from a fixed list, `logo` from the known set, `accent` hex).
-  Without `logo` it returns the instance icon (`apple-touch-icon`).
-- `frontend/public/sw.js` is intentionally minimal: cache-first for
-  Vite's hashed `/assets/`, network-first for page loads with the last
-  app shell as the offline fallback, and **nothing else**: API calls,
-  downloads, presigned MinIO URLs and other origins are never touched or
-  stored. Registered in production builds only.
-- Express serves `sw.js` with `no-cache` (so updates are picked up) and
-  `/assets/` with a one-year immutable cache.
-- "Install app" appears in the sidebar and in Settings > App when the
-  browser offers it; iPhone gets two-tap instructions instead.
-- The browser tab icon follows each user's own logo/accent.
-- When the server can't be reached the file list says so ("You're
-  offline" / "Can't reach your server") instead of loading forever, and
-  a failed token refresh only signs you out if the server actually
-  rejected the token (not on a network blip or a 5xx mid-deploy).
-
-### Exposing MinIO for direct browser upload/download
-
-Presigned URLs are signed for whatever host is configured as
-`MINIO_PUBLIC_URL`, and a browser has to be able to reach that host
-directly (uploads/downloads bypass this app server entirely). That means
-MinIO needs its own public-facing route through Nginx Proxy Manager,
-separate from wherever this API is exposed:
-
-1. **New Proxy Host in NPM** — domain `s3.yourdomain.com` (or whatever
-   you set `MINIO_PUBLIC_URL` to), forwarding to MinIO's internal
-   host:port (the same one in `MINIO_ENDPOINT`/`MINIO_PORT`). Enable
-   SSL/force SSL as usual.
-2. **Bump the body size limit.** Nginx defaults to rejecting bodies over
-   1MB, which will reject every part upload (parts are 100MB by
-   default). In the Proxy Host's "Advanced" tab, add:
-   ```nginx
-   client_max_body_size 0;
-   proxy_read_timeout 3600s;
-   proxy_send_timeout 3600s;
-   ```
-   (`0` means unlimited. The timeouts give slow homelab uplinks room for
-   a full 100MB part without NPM cutting the connection.)
-3. **Don't rewrite the Host header or the path.** Presigned URLs are
-   SigV4-signed against the exact hostname in `MINIO_PUBLIC_URL` — if NPM
-   changes the `Host` header or alters the request path on its way to
-   MinIO, signature verification fails with `SignatureDoesNotMatch`. NPM's
-   default proxy behavior passes both through unchanged, so this is
-   usually a non-issue as long as you haven't added custom rewrite rules.
-4. **CORS.** The app tries to set bucket CORS automatically at startup
-   (`PutBucketCors`, best-effort — logs a warning rather than crashing if
-   your MinIO version doesn't support it). If browser uploads fail with a
-   CORS error, set it manually once via the MinIO client:
    ```bash
-   mc anonymous set-json cors.json myminio/drive-clone
+   sudo -u postgres pg_dump drive_clone > silo-db-$(date +%F).sql
    ```
-   with a `cors.json` allowing `GET`/`PUT` from your frontend's origin
-   and exposing the `ETag` header.
 
-`MINIO_ENDPOINT` stays internal-only (private network, never needs to be
-internet-reachable) — only `MINIO_PUBLIC_URL` needs the NPM setup above.
+2. **Your files**: the `minio-data` folder inside the storage location
+   you picked during install (e.g. `/mnt/storage/minio-data`). Copy the
+   whole folder, for example with `rsync`, to another disk or machine.
+3. **`/opt/drive-clone/.env`**: your settings and secret keys. Keep it
+   somewhere private; it contains passwords.
+
+The database and the file store only make sense together, so back them
+up at the same time.
+
+## Settings file (`.env`)
+
+The installer fills this in for you. The ones you might change later:
+
+| Setting | What it does |
+|---|---|
+| `PUBLIC_APP_URL` | Your app's address. Share links are built from it |
+| `MINIO_PUBLIC_URL` | Your file transfer address (`https://s3.example.com`) |
+| `MAX_UPLOAD_SIZE_BYTES` | Largest file you can upload (default 20 GB) |
+| `TRASH_RETENTION_DAYS` | How long things stay in the Bin (default 30) |
+| `INVITE_TTL_HOURS` | How long an invite link works (default 72 hours) |
+
+After editing, restart Silo: `sudo systemctl restart drive-clone`.
+
+## Troubleshooting
+
+- **Uploads fail, or downloads say `SignatureDoesNotMatch`**: check the
+  `s3` proxy host (see [Reverse proxy](#reverse-proxy)). It needs the
+  Advanced settings, and must not rewrite the `Host` header.
+  `MINIO_PUBLIC_URL` in `.env` must match that address exactly.
+- **Share links point at the wrong address**: set `PUBLIC_APP_URL` in
+  `.env` and restart.
+- **Videos have no thumbnails**: install ffmpeg with
+  `sudo apt-get install -y ffmpeg`.
+- **Slow, or not loading, on your home network but fine outside it**:
+  your router may not support "hairpin NAT". Point the two addresses at
+  the server's local IP in your local DNS (for example in Pi-hole or your
+  router's settings).
+- **An update fails with `Cannot find module`**: run the update commands
+  exactly as written, as the `drive-clone` user. If you've run npm as
+  root before, fix the file ownership first with
+  `sudo chown -R drive-clone:drive-clone /opt/drive-clone`.
+- **Locked out of the admin account**: there's no "forgot password"
+  yet. Create a new admin from the server:
+  `cd /opt/drive-clone && sudo -u drive-clone -H npm run create-admin -- --email you@example.com --password 'a-long-password'`
+- **See what Silo is doing**: `journalctl -u drive-clone -f`
+
+## For developers
+
+Silo is TypeScript throughout: an Express API with PostgreSQL and MinIO
+(any S3-compatible storage), and a React + Vite + Tailwind frontend
+served by the same process.
+
+- [docs/TECHNICAL.md](docs/TECHNICAL.md): architecture and every API
+  endpoint.
+- [docs/HANDOFF.md](docs/HANDOFF.md): project status and development
+  notes.
+
+To run it locally you need Node.js 20+, PostgreSQL and MinIO. Copy
+`.env.example` to `.env` and fill it in, then:
+
+```bash
+npm install && npm run migrate && npm run dev
+```
+
+and in a second terminal:
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+## Licence
+
+No licence has been chosen yet. Until one is added, the default copyright
+rules apply.

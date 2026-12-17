@@ -140,7 +140,7 @@ bold "== Still to do, outside this script =="
 cat << 'EOF'
 1. Nginx Proxy Manager — TWO proxy hosts needed:
    - one for this app itself (whatever port it's running on, PORT in .env)
-   - one for MinIO's public subdomain (MINIO_PUBLIC_URL) — see README.md
+   - one for MinIO's public subdomain (MINIO_PUBLIC_URL) — see the "Reverse proxy" section of README.md
      "Exposing MinIO for direct browser upload/download" for the exact
      body-size-limit / timeout / Host-header config it needs.
 2. Once both are live, run through docs/session-4-qa-checklist.md for
