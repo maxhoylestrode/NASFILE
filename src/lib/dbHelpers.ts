@@ -30,7 +30,7 @@ export interface FileRow {
   deleted_at: Date | null;
 }
 
-type Queryable = Pick<Pool | PoolClient, 'query'>;
+export type Queryable = Pick<Pool | PoolClient, 'query'>;
 
 export interface ShareRow {
   id: string;
@@ -107,8 +107,10 @@ export async function getDescendantFolderIds(client: Queryable, folderId: string
 }
 
 /**
- * Returns true if `candidateAncestorId` is `folderId` itself or one of its
- * ancestors, walking up via parent_id. Used to block moves that would
+ * Returns true if `folderId` is `candidateAncestorId` itself or one of
+ * ITS ancestors, i.e. `candidateAncestorId` sits inside `folderId`'s
+ * subtree (walks up from `candidateAncestorId` via parent_id). Yes, the
+ * parameter names read backwards; kept for the existing callers. Used to block moves that would
  * create a cycle (e.g. moving a folder into its own descendant).
  */
 export async function isSameOrAncestor(client: Queryable, folderId: string, candidateAncestorId: string): Promise<boolean> {

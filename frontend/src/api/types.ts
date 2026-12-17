@@ -23,6 +23,15 @@ export interface Folder {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  /** Only on your own listings: present when the item is shared. */
+  sharing?: SharingBadge;
+}
+
+export interface SharingBadge {
+  /** Has an "anyone with the link" link. */
+  link: boolean;
+  /** Number of people it's shared with. */
+  people: number;
 }
 
 export type FileStatus = 'pending' | 'complete';
@@ -37,6 +46,7 @@ export interface DriveFile {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  sharing?: SharingBadge;
 }
 
 export interface FolderCrumb {
@@ -119,13 +129,59 @@ export interface UserShare {
 export interface ListSharesResponse {
   userShares: UserShare[];
   hasPublicLink: boolean;
+  publicLink: ShareLink | null;
 }
 
-export interface PublicLinkResponse {
-  created: boolean;
-  token: string | null;
+/** An "anyone with the link" link, as its owner sees it. */
+export interface ShareLink {
+  /** Download page, the one to paste in Discord. Null for old hash-only links. */
   url: string | null;
+  /** Straight to the file, for <img>/<iframe> embeds. */
+  rawUrl: string | null;
+  copyable: boolean;
+  expiresAt: string | null;
+  expired: boolean;
+  downloadCount: number;
+  createdAt: string;
 }
+
+export interface PublicBrand {
+  appName: string;
+  tagline: string | null;
+  logo: string | null;
+  accent: string | null;
+}
+
+export interface PublicFileInfo {
+  id: string;
+  name: string;
+  mimeType: string | null;
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface PublicFolderInfo {
+  id: string;
+  name: string;
+  updatedAt: string;
+}
+
+export type PublicLinkInfo = {
+  brand: PublicBrand;
+  link: { expiresAt: string | null; downloadCount: number };
+} & (
+  | { kind: 'file'; file: PublicFileInfo }
+  | {
+      kind: 'folder';
+      folder: PublicFolderInfo & {
+        path: { id: string; name: string }[];
+        subfolders: PublicFolderInfo[];
+        files: PublicFileInfo[];
+        totalFiles: number;
+        totalBytes: number;
+      };
+    }
+);
 
 export interface SharedWithMeFolder extends Folder {
   ownerEmail: string;

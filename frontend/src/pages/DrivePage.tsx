@@ -365,6 +365,7 @@ export function DrivePage() {
           resourceId={modal.entry.item.id}
           resourceName={modal.entry.item.name}
           onClose={() => setModal(null)}
+          onChanged={invalidate}
         />
       )}
     </>

@@ -48,14 +48,36 @@ foldersRouter.get(
       getFolderAncestors(pool, folder, req.user!.id),
     ]);
 
+    // Sharing badges for the owner's own listing: which children have a
+    // public link, and how many people each is shared with. Visitors
+    // browsing a share don't get this (it's the owner's business).
+    const sharing = new Map<string, { link: boolean; people: number }>();
+    if (folder.owner_id === req.user!.id && (subfolders.rows.length > 0 || files.rows.length > 0)) {
+      const { rows: shareRows } = await pool.query<{ rid: string; share_type: 'user' | 'public' }>(
+        `SELECT COALESCE(folder_id, file_id) AS rid, share_type FROM shares
+         WHERE owner_id = $1 AND (folder_id = ANY($2::uuid[]) OR file_id = ANY($3::uuid[]))`,
+        [req.user!.id, subfolders.rows.map((f) => f.id), files.rows.map((f) => f.id)],
+      );
+      for (const r of shareRows) {
+        const cur = sharing.get(r.rid) ?? { link: false, people: 0 };
+        if (r.share_type === 'public') cur.link = true;
+        else cur.people += 1;
+        sharing.set(r.rid, cur);
+      }
+    }
+    const withSharing = <T extends { id: string }>(item: T) => {
+      const share = sharing.get(item.id);
+      return share ? { ...item, sharing: share } : item;
+    };
+
     res.status(200).json({
       folder: serializeFolder(folder),
       // Breadcrumb trail (root-most first, ends with this folder), so a
       // client can rebuild its location from just a folder id, e.g. a
       // page refresh or a pasted link.
       ancestors,
-      subfolders: subfolders.rows.map(serializeFolder),
-      files: files.rows.map(serializeFile),
+      subfolders: subfolders.rows.map((f) => withSharing(serializeFolder(f))),
+      files: files.rows.map((f) => withSharing(serializeFile(f))),
     });
   }),
 );

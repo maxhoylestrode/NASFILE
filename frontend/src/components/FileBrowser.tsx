@@ -21,6 +21,7 @@ import {
   SearchX,
   Check,
   Users,
+  Globe,
 } from 'lucide-react';
 import type { DriveFile, Folder } from '../api/types';
 import { useSettings } from '../settings/SettingsContext';
@@ -632,6 +633,19 @@ interface ItemViewProps {
   onMenu: (x: number, y: number) => void;
 }
 
+/** Small icons next to a name: globe = anyone with the link, people = shared with N accounts. */
+function SharingBadge({ entry }: { entry: Entry }) {
+  const sharing = entry.item.sharing;
+  if (!sharing || (!sharing.link && sharing.people === 0)) return null;
+  const parts = [sharing.link && 'Anyone with the link', sharing.people > 0 && `Shared with ${plural(sharing.people, 'person', 'people')}`].filter(Boolean);
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-fg-subtle" title={parts.join(' · ')} aria-label={parts.join(', ')}>
+      {sharing.link && <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />}
+      {sharing.people > 0 && <Users className="h-3.5 w-3.5" strokeWidth={1.75} />}
+    </span>
+  );
+}
+
 function subline(entry: Entry): string {
   if (entry.kind === 'folder') return 'Folder';
   if (entry.item.status === 'pending') return typeLabel(entry.item.name);
@@ -701,6 +715,7 @@ function Row({
                 Uploading
               </Pill>
             )}
+            <SharingBadge entry={entry} />
           </span>
           {showOwner && entry.item.ownerEmail ? (
             <>
@@ -787,8 +802,11 @@ function Card({ entry, selected, anySelected, canSelect, showOwner, showExtensio
         )}
       </button>
       <button onClick={onOpen} disabled={pending} className="flex min-w-0 flex-col px-3 py-2.5 text-left disabled:cursor-default">
-        <span className="truncate text-[0.8125rem] font-medium text-fg" title={entry.item.name}>
-          {entry.kind === 'file' ? displayName(entry.item.name, showExtensions) : entry.item.name}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[0.8125rem] font-medium text-fg" title={entry.item.name}>
+            {entry.kind === 'file' ? displayName(entry.item.name, showExtensions) : entry.item.name}
+          </span>
+          <SharingBadge entry={entry} />
         </span>
         <span className="num mt-0.5 truncate text-[0.6875rem] text-fg-subtle">
           {showOwner && entry.item.ownerEmail
