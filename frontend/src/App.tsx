@@ -5,6 +5,7 @@ import { DrivePage } from './pages/DrivePage';
 import { BinPage } from './pages/BinPage';
 import { SharedWithMePage } from './pages/SharedWithMePage';
 import { AdminInvitesPage } from './pages/AdminInvitesPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { RequireAuth, RequireAdmin } from './components/RequireAuth';
 
 export default function App() {
@@ -33,6 +34,14 @@ export default function App() {
         element={
           <RequireAuth>
             <SharedWithMePage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <RequireAuth>
+            <SettingsPage />
           </RequireAuth>
         }
       />

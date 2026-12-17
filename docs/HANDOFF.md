@@ -1,6 +1,6 @@
 # Silo — project handoff / status
 
-Last updated: 2026-08-28, after adding swipe-to-navigate to the photo/video preview lightbox on touch devices.
+Last updated: 2026-12-17, after the second UI redesign + Settings page (customisable branding/appearance, synced per account).
 
 This doc is the "what's actually going on" summary. For endpoint-by-endpoint
 technical reference, see the main [README.md](../README.md) — it's kept
@@ -84,6 +84,8 @@ a real running app boot, not just unit tests), and pushed to `main`.
 | Real server-generated thumbnails (images + video) | done | new system dependency: ffmpeg |
 | Responsive mobile layout | done | off-canvas sidebar drawer, touch-friendly ItemRow actions, responsive UploadPanel |
 | Swipe navigation in preview lightbox | done | touch-only, video scrub bar excluded from swipe detection |
+| UI redesign v2 (light + dark, full-width) | done | semantic CSS tokens, `FileBrowser` shared list/grid, multi-select + bulk move/bin |
+| Settings page + per-account sync | done | `/settings`, `GET/PUT /me/preferences`, migration 006 (additive) |
 
 Nothing is currently in progress. The visual redesign (Phases 1-5) is
 complete, and the app now has a proper mobile layout (previously it just
@@ -122,6 +124,18 @@ breakdown (migration, endpoints, the one bug caught during testing).
   homelab, worth tightening to the real frontend origin at some point.
 
 ## What's genuinely unverified
+
+Update (UI redesign v2): the sandbox now has a working headless
+Chromium. The redesign was screenshotted and clicked through at
+1920x1080 and phone size (light, dark, grid, selection, context menu,
+Settings) against a **mocked** API, and the settings sync logic was
+browser-tested the same way. The new `/me/preferences` endpoints and
+migration 006 were tested against a real (embedded) Postgres. Still
+not done: a click-through against the real backend + MinIO, so
+uploads/downloads/sharing were not re-verified end to end after the
+restyle (their logic wasn't touched, only markup).
+
+Original note:
 
 This sandbox has never been able to run a real browser — headless
 Chromium's download is blocked by the network allowlist, same class of

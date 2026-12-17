@@ -1,12 +1,13 @@
-import { useState } from 'react';
-import { Modal } from './Modal';
+import { useState, type ReactNode } from 'react';
+import { Modal, ModalFooter } from './Modal';
+import { Alert, Button } from './ui';
 
 interface ConfirmDialogProps {
   title: string;
-  message: string;
+  message: ReactNode;
   confirmLabel?: string;
   danger?: boolean;
-  onConfirm: () => Promise<void> | void;
+  onConfirm: () => Promise<unknown> | void;
   onClose: () => void;
 }
 
@@ -28,22 +29,20 @@ export function ConfirmDialog({ title, message, confirmLabel = 'Confirm', danger
 
   return (
     <Modal title={title} onClose={onClose}>
-      <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">{message}</p>
-      {error && <p className="mb-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <button onClick={onClose} className="rounded px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700">
+      <div className="text-sm text-fg-muted">{message}</div>
+      {error && (
+        <div className="mt-3">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+      <ModalFooter>
+        <Button variant="ghost" onClick={onClose}>
           Cancel
-        </button>
-        <button
-          onClick={handleConfirm}
-          disabled={submitting}
-          className={`rounded px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 ${
-            danger ? 'bg-red-600 hover:bg-red-700' : 'bg-indigo-600 hover:bg-indigo-700'
-          }`}
-        >
-          {submitting ? 'Working…' : confirmLabel}
-        </button>
-      </div>
+        </Button>
+        <Button autoFocus variant={danger ? 'danger' : 'primary'} onClick={handleConfirm} disabled={submitting}>
+          {submitting ? 'Working...' : confirmLabel}
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 }

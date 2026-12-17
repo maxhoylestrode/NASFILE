@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { X, Link as LinkIcon, Copy, Check, Code } from 'lucide-react';
+import { X, Link as LinkIcon, Copy, Check, Code, Globe } from 'lucide-react';
 import { Modal } from './Modal';
+import { Alert, Button, IconButton, Input } from './ui';
 import { api, ApiError } from '../api/client';
 import { buildEmbedCode } from '../lib/embedCode';
 import type { ListSharesResponse } from '../api/types';
@@ -103,120 +104,85 @@ export function ShareModal({ resourceType, resourceId, resourceName, onClose }: 
   const embed = freshLink ? buildEmbedCode(freshLink.url, resourceName) : null;
 
   return (
-    <Modal title={`Share "${resourceName}"`} onClose={onClose}>
+    <Modal title={`Share "${resourceName}"`} description="View and download only. Nobody you share with can change anything." onClose={onClose} width="max-w-lg">
       {error && (
-        <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
-          {error}
-        </p>
+        <div className="mb-4">
+          <Alert>{error}</Alert>
+        </div>
       )}
 
-      <div className="mb-5">
-        <h3 className="mb-2 text-sm font-medium text-slate-700 dark:text-slate-200">People with access</h3>
-        {loading ? (
-          <p className="text-sm text-slate-400 dark:text-slate-500">Loading…</p>
-        ) : (
-          <div className="mb-3 space-y-1">
-            {shares?.userShares.length === 0 && (
-              <p className="text-sm text-slate-400 dark:text-slate-500">Only you.</p>
-            )}
-            {shares?.userShares.map((s) => (
-              <div key={s.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50 dark:hover:bg-slate-700/50">
-                <span className="truncate text-slate-700 dark:text-slate-200">{s.email}</span>
-                <button
-                  onClick={() => handleRevoke(s.id)}
-                  className="shrink-0 text-slate-400 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400"
-                  title="Remove access"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <form onSubmit={handleAddShare} className="flex gap-2">
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="someone@example.com"
-            className="w-full rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
-          />
-          <button
-            type="submit"
-            disabled={submitting || !email.trim()}
-            className="shrink-0 rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
+      <section>
+        <h3 className="mb-2 text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-fg-subtle">People with access</h3>
+        <form onSubmit={handleAddShare} className="mb-3 flex gap-2">
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="someone@example.com" />
+          <Button type="submit" variant="primary" disabled={submitting || !email.trim()}>
             Share
-          </button>
+          </Button>
         </form>
-      </div>
+        <div className="overflow-hidden rounded-lg border border-line">
+          {loading ? (
+            <div className="h-11 animate-pulse bg-subtle" />
+          ) : shares?.userShares.length === 0 ? (
+            <p className="px-3 py-3 text-sm text-fg-subtle">Only you.</p>
+          ) : (
+            <div className="divide-y divide-line">
+              {shares?.userShares.map((s) => (
+                <div key={s.id} className="flex items-center gap-3 px-3 py-2">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle text-[0.6875rem] font-semibold uppercase text-fg-muted">
+                    {s.email[0]}
+                  </div>
+                  <span className="min-w-0 flex-1 truncate text-sm text-fg">{s.email}</span>
+                  <IconButton icon={X} label="Remove access" size="sm" tone="danger" onClick={() => handleRevoke(s.id)} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
       {resourceType === 'file' && (
-        <div className="border-t border-slate-100 pt-4 dark:border-slate-700">
-          <h3 className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-200">
-            <LinkIcon className="h-4 w-4" /> Public link
+        <section className="mt-6">
+          <h3 className="mb-2 flex items-center gap-1.5 text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-fg-subtle">
+            <Globe className="h-3.5 w-3.5" /> Public link
           </h3>
 
           {freshLink && embed ? (
-            <div className="space-y-2">
+            <div className="space-y-2.5 rounded-lg border border-line bg-subtle/50 p-3">
               <div className="flex items-center gap-2">
-                <input readOnly value={freshLink.url} className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100" />
-                <button
-                  onClick={() => copy(freshLink.url, 'link')}
-                  className="shrink-0 rounded bg-slate-100 p-2 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600"
-                  title="Copy link"
-                >
-                  {copied === 'link' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                </button>
+                <Input readOnly value={freshLink.url} className="num text-xs" onFocus={(e) => e.currentTarget.select()} />
+                <IconButton icon={copied === 'link' ? Check : Copy} label="Copy link" onClick={() => copy(freshLink.url, 'link')} />
               </div>
-              <button
-                onClick={() => copy(embed.code, 'embed')}
-                className="flex w-full items-center justify-center gap-1.5 rounded border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
-              >
-                {copied === 'embed' ? <Check className="h-4 w-4" /> : <Code className="h-4 w-4" />}
+              <Button variant="secondary" icon={copied === 'embed' ? Check : Code} className="w-full" onClick={() => copy(embed.code, 'embed')}>
                 {copied === 'embed' ? 'Copied embed code' : 'Copy embed code'}
-              </button>
+              </Button>
               {!embed.embeddable && (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
-                  This file type doesn't render inline in a browser — the copied snippet is a plain link, not an
-                  embed.
+                <p className="text-xs text-warn">
+                  This file type doesn't render inline in a browser, so the copied snippet is a plain link, not an embed.
                 </p>
               )}
-              <p className="text-xs text-slate-400 dark:text-slate-500">
-                Save this now — it won't be shown again. Revoke and create a new one if you lose it.
-              </p>
-              <button
-                onClick={handleRevokeLink}
-                disabled={linkBusy}
-                className="text-xs text-red-500 hover:underline dark:text-red-400"
-              >
+              <p className="text-xs text-fg-subtle">Save this now. It won't be shown again; revoke and create a new one if you lose it.</p>
+              <Button size="sm" variant="danger-ghost" onClick={handleRevokeLink} disabled={linkBusy}>
                 Revoke link
-              </button>
+              </Button>
             </div>
           ) : shares?.hasPublicLink ? (
-            <div className="space-y-2">
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                A public link is active, but it was only shown once, when created — this app never stores it in a
-                way it can show you again.
+            <div className="space-y-2.5 rounded-lg border border-line bg-subtle/50 p-3">
+              <p className="text-sm text-fg-muted">
+                A public link is active. It was only shown once, when created; the app never stores it in a way it can show you again.
               </p>
-              <button
-                onClick={handleRevokeLink}
-                disabled={linkBusy}
-                className="rounded border border-red-200 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
-              >
+              <Button size="sm" variant="danger-ghost" onClick={handleRevokeLink} disabled={linkBusy}>
                 Revoke &amp; create a new one
-              </button>
+              </Button>
             </div>
           ) : (
-            <button
-              onClick={handleCreateLink}
-              disabled={linkBusy}
-              className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              {linkBusy ? 'Creating…' : 'Create public link'}
-            </button>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
+              <p className="text-sm text-fg-muted">Anyone with the link can view and embed this file.</p>
+              <Button size="sm" icon={LinkIcon} onClick={handleCreateLink} disabled={linkBusy}>
+                {linkBusy ? 'Creating...' : 'Create link'}
+              </Button>
+            </div>
           )}
-        </div>
+        </section>
       )}
     </Modal>
   );

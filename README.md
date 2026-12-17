@@ -17,6 +17,8 @@ browser-to-MinIO.
 Express server.
 **Session 5 — done:** visual redesign (Silo rebrand, dark mode), Storage
 view, Bin/Trash, Sharing (user-to-user + public links).
+**Session 6 — done:** second UI redesign, full-width layout, multi-select,
+and a Settings page with per-account synced customisation.
 - Postgres schema: `users`, `invites`, `folders`, `files` (folders/files form a
   real parent/child tree; schema in `db/migrations/001_init.sql`)
 - argon2id password hashing
@@ -492,6 +494,53 @@ row is now `hidden ... md:flex`, and a mobile-only "more" kebab button
 fixed `w-80` pinned to the bottom-right, which overflowed a phone's
 width — it's now `left-4 right-4` (full width minus margins) below
 `sm:`, reverting to the original fixed `w-80` at `sm:` and up.
+
+### UI redesign + Settings (customisable branding/appearance)
+
+A full visual pass modelled on a dense, neutral "ops console" look
+(zinc greys, crisp borders, uppercase table headers, monospaced
+figures), in both light and dark. Everything colour-related goes
+through semantic CSS variables in `frontend/src/index.css`
+(`--canvas`, `--surface`, `--line`, `--fg`, `--accent`, ...), exposed
+to Tailwind as `bg-surface`, `text-fg-muted`, `border-line` etc., so
+theme, accent, font, corner radius, density and interface scale are
+all switchable at runtime with no rebuild.
+
+- **Full-width file view.** The old `max-w-4xl` cap is gone; lists and
+  the grid (`repeat(auto-fill, minmax(var(--card-min), 1fr))`) use the
+  whole window. "Contained" is still available as a setting.
+- **`FileBrowser.tsx`** is the one file list used by My Drive and
+  Shared with me: search (`/` to focus), type filter chips, sortable
+  column headers, a Columns menu, list/grid, inline "new folder" row,
+  multi-select (checkboxes, shift-click ranges, Ctrl/Cmd+A, Esc,
+  Delete) with a floating bulk bar (Move, Move to Bin).
+- **Settings page** (`/settings`): app name, tagline, logo, accent
+  colour (presets or any hex), theme (light/dark/system), font
+  (Inter/Geist/system, self-hosted via `@fontsource-variable`, no CDN),
+  interface size, corners, density, content width, default view, grid
+  size, visible columns, sort, date format, file extensions,
+  thumbnails, confirm-before-Bin, reduce motion.
+
+Settings live in `frontend/src/settings/`. They're cached in
+`localStorage` (`silo-settings`) so the first paint is already right
+(`index.html` applies theme/accent before React mounts) and synced per
+account through two new endpoints:
+
+- `GET /me/preferences`: `{ preferences, updatedAt }`, `preferences`
+  is `null` if the user has never saved any.
+- `PUT /me/preferences`: `{ preferences: {...} }`, replaces the whole
+  blob (last write wins). Must be a JSON object, max 16 KB.
+
+The server treats the blob as opaque; the frontend `sanitize()`s
+whatever it reads back against defaults, so an old or garbled blob
+can't break the UI and new settings never need a migration. On
+sign-in the server copy wins (that's what makes settings follow you
+to a new device); if the server has none yet, the device's current
+settings are pushed. Edits are pushed debounced (600 ms). If the
+endpoint is unavailable the app quietly stays local-only.
+
+Migration `006_user_preferences.sql` is additive only: one new table
+(`user_preferences`, `user_id` PK, `ON DELETE CASCADE`).
 
 ### Exposing MinIO for direct browser upload/download
 

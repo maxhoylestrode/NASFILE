@@ -16,6 +16,7 @@ import type {
   ListSharesResponse,
   PublicLinkResponse,
   SharedWithMeResponse,
+  PreferencesResponse,
 } from './types';
 import { clearSession, getAccessToken, getRefreshToken, saveAccessToken } from './tokenStore';
 
@@ -182,4 +183,8 @@ export const api = {
   deletePublicLink: (fileId: string) => request<void>(`/shares/public-link/${fileId}`, { method: 'DELETE' }),
 
   getSharedWithMe: () => request<SharedWithMeResponse>('/shares/with-me'),
+
+  getPreferences: () => request<PreferencesResponse>('/me/preferences'),
+  putPreferences: (preferences: Record<string, unknown>) =>
+    request<PreferencesResponse>('/me/preferences', { method: 'PUT', body: { preferences } }),
 };

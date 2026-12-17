@@ -131,3 +131,8 @@ export interface SharedWithMeResponse {
   folders: SharedWithMeFolder[];
   files: SharedWithMeFile[];
 }
+
+export interface PreferencesResponse {
+  preferences: Record<string, unknown> | null;
+  updatedAt: string | null;
+}

@@ -5,14 +5,26 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Silo</title>
+    <meta name="color-scheme" content="light dark" />
     <script>
-      // Runs before paint so there's no flash of the wrong theme —
-      // ThemeProvider (src/theme/ThemeContext.tsx) owns this after mount.
+      // Runs before paint so there's no flash of the wrong theme/accent.
+      // Minimal mirror of applySettingsToDocument (src/settings/settings.ts),
+      // which takes over once React mounts.
       (function () {
         try {
-          var stored = localStorage.getItem('drive-clone-theme');
-          var dark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (dark) document.documentElement.classList.add('dark');
+          var d = document.documentElement;
+          var s = JSON.parse(localStorage.getItem('silo-settings') || 'null');
+          var theme = s ? s.theme : localStorage.getItem('drive-clone-theme') || 'system';
+          var dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) d.classList.add('dark');
+          if (!s) return;
+          if (s.font) d.dataset.font = s.font;
+          if (s.scale) d.dataset.scale = s.scale;
+          if (s.radius) d.dataset.radius = s.radius;
+          if (s.density) d.dataset.density = s.density;
+          if (s.reduceMotion) d.dataset.motion = 'off';
+          if (s.appName) document.title = s.appName;
+          if (typeof s.accent === 'string' && /^#[0-9a-f]{6}$/i.test(s.accent)) d.style.setProperty('--accent', s.accent);
         } catch (e) {}
       })();
     </script>
