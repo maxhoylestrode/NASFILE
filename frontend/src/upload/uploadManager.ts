@@ -220,3 +220,26 @@ export function markIncompleteOnLoad(): void {
     }
   }
 }
+
+/**
+ * File-level queue. startUpload already runs MAX_CONCURRENT_PARTS parts
+ * per file; dropping a 300-file folder straight into startUpload would
+ * open 900 connections at once. This runs at most MAX_CONCURRENT_FILES
+ * files at a time and starts the rest as slots free up.
+ */
+const MAX_CONCURRENT_FILES = 3;
+let activeFiles = 0;
+const waiting: (() => void)[] = [];
+
+export async function enqueueUpload(opts: StartUploadOptions): Promise<void> {
+  if (activeFiles >= MAX_CONCURRENT_FILES) {
+    await new Promise<void>((resolve) => waiting.push(resolve));
+  }
+  activeFiles++;
+  try {
+    await startUpload(opts);
+  } finally {
+    activeFiles--;
+    waiting.shift()?.();
+  }
+}

@@ -135,6 +135,9 @@ export const api = {
   moveFolder: (id: string, parentId: string) =>
     request<Folder>(`/folders/${id}`, { method: 'PATCH', body: { parentId } }),
 
+  setFolderAppearance: (id: string, appearance: { icon?: string | null; color?: string | null }) =>
+    request<Folder>(`/folders/${id}`, { method: 'PATCH', body: appearance }),
+
   deleteFolder: (id: string) => request<void>(`/folders/${id}`, { method: 'DELETE' }),
 
   renameFile: (id: string, name: string) => request<DriveFile>(`/files/${id}`, { method: 'PATCH', body: { name } }),

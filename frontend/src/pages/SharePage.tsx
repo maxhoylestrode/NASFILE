@@ -1,7 +1,7 @@
 import { useEffect, type CSSProperties } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Folder as FolderIcon, ChevronRight, Link2Off, Clock, FileArchive, HardDrive } from 'lucide-react';
+import { Download, ChevronRight, Link2Off, Clock, FileArchive, HardDrive } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import type { PublicFileInfo, PublicLinkInfo } from '../api/types';
 import { LOGOS } from '../settings/logos';
@@ -11,6 +11,7 @@ import { getPreviewKind } from '../lib/mediaType';
 import { formatBytes, formatDate, plural } from '../lib/format';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { cn } from '../components/ui';
+import { FolderTile } from '../components/FileThumbnail';
 
 /**
  * Public download page for an "anyone with the link" share: /s/:token.
@@ -185,9 +186,7 @@ function FolderView({
             </nav>
           )}
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-fg-muted shadow-soft">
-              <FolderIcon className="h-5 w-5" strokeWidth={1.5} fill="currentColor" fillOpacity={0.1} />
-            </div>
+            <FolderTile look={folder} className="h-11 w-11 rounded-xl shadow-soft [&_svg]:h-5 [&_svg]:w-5" />
             <div className="min-w-0">
               <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{folder.name}</h1>
               <p className="num text-sm text-fg-muted">
@@ -214,9 +213,7 @@ function FolderView({
                 onClick={() => onOpen(sf.id)}
                 className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-hover/70"
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-fg-muted">
-                  <FolderIcon className="h-4 w-4" strokeWidth={1.75} fill="currentColor" fillOpacity={0.12} />
-                </div>
+                <FolderTile look={sf} />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{sf.name}</span>
                 <ChevronRight className="h-4 w-4 text-fg-subtle transition-transform group-hover:translate-x-0.5" />
               </button>

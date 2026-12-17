@@ -11,6 +11,7 @@ import {
   Download,
   Share2,
   Pencil,
+  Palette,
   FolderInput,
   Trash2,
   FolderOpen,
@@ -31,6 +32,8 @@ import { getFileInfo, typeLabel, type FileCategory } from '../lib/fileIcons';
 import { getPreviewKind } from '../lib/mediaType';
 import { ItemIcon, CardPreview } from './FileThumbnail';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
+import { draggedItems, endItemDrag, isFileDrag, isItemDrag, startItemDrag, useDropTarget } from '../lib/dragItems';
+import { collectDroppedFiles, type PendingUpload } from '../lib/folderUpload';
 import {
   Button,
   Checkbox,
@@ -101,6 +104,27 @@ export interface FileBrowserProps {
   onDelete?: (entries: Entry[]) => void;
   onCreateFolder?: (name: string) => Promise<unknown>;
   onUpload?: () => void;
+  /** Folders only: pick a custom icon/colour. */
+  onCustomize?: (folder: Folder) => void;
+  /** Drag-and-drop move: items dropped onto a folder in this list. */
+  onMoveInto?: (entries: Entry[], target: DropFolder) => void;
+  /** Files/folders dragged in from the computer and dropped onto a folder row. */
+  onUploadInto?: (pending: Promise<PendingUpload[]>, target: DropFolder) => void;
+}
+
+export interface DropFolder {
+  id: string;
+  name: string;
+}
+
+/** What a row/card needs to be dragged and to accept drops. */
+interface DndBindings {
+  draggable: boolean;
+  dragging: boolean;
+  onDragStart: (e: React.DragEvent) => void;
+  onDragEnd: () => void;
+  accepts: (e: React.DragEvent) => boolean;
+  onDrop: (e: React.DragEvent) => void;
 }
 
 export function FileBrowser(props: FileBrowserProps) {
@@ -256,11 +280,51 @@ export function FileBrowser(props: FileBrowserProps) {
     if (manageable) {
       if (props.onShare) items.push({ label: 'Share', icon: Share2, onClick: () => props.onShare!(entry), separatorBefore: items.length > 0 });
       if (props.onRename) items.push({ label: 'Rename', icon: Pencil, onClick: () => props.onRename!(entry) });
+      if (props.onCustomize && entry.kind === 'folder')
+        items.push({ label: 'Customise', icon: Palette, onClick: () => props.onCustomize!(entry.item) });
       if (props.onMove) items.push({ label: 'Move', icon: FolderInput, onClick: () => props.onMove!([entry]) });
       if (props.onDelete) items.push({ label: 'Move to Bin', icon: Trash2, danger: true, separatorBefore: true, onClick: () => props.onDelete!([entry]) });
     }
     return items;
   };
+
+  // ---- Drag and drop -------------------------------------------------
+  const [draggingKeys, setDraggingKeys] = useState<Set<string>>(new Set());
+
+  const dndFor = (entry: Entry): DndBindings => ({
+    draggable: canSelect && !!props.onMoveInto && !(entry.kind === 'file' && entry.item.status === 'pending'),
+    dragging: draggingKeys.has(entry.key),
+    onDragStart: (e) => {
+      // Dragging a selected item drags the whole selection.
+      const entries = selected.has(entry.key) && selectedEntries.length > 1 ? selectedEntries : [entry];
+      startItemDrag(e, entries);
+      setDraggingKeys(new Set(entries.map((x) => x.key)));
+    },
+    onDragEnd: () => {
+      endItemDrag();
+      setDraggingKeys(new Set());
+    },
+    accepts: (e) => {
+      if (entry.kind !== 'folder' || readOnly) return false;
+      if (isItemDrag(e)) {
+        const items = draggedItems();
+        return !!props.onMoveInto && !!items && !items.some((x) => x.key === entry.key);
+      }
+      return isFileDrag(e) && !!props.onUploadInto;
+    },
+    onDrop: (e) => {
+      const target = { id: entry.item.id, name: entry.item.name };
+      if (isItemDrag(e)) {
+        const items = draggedItems() as Entry[] | null;
+        endItemDrag();
+        setDraggingKeys(new Set());
+        if (items) props.onMoveInto!(items, target);
+      } else {
+        // Must run synchronously in the handler, see collectDroppedFiles.
+        props.onUploadInto!(collectDroppedFiles(e.dataTransfer), target);
+      }
+    },
+  });
 
   const setSort = (key: SortKey) => {
     if (sortKey === key) update({ sortDir: sortDir === 'asc' ? 'desc' : 'asc' });
@@ -469,6 +533,7 @@ export function FileBrowser(props: FileBrowserProps) {
                   onDownload={props.onDownload}
                   onShare={props.onShare}
                   onRename={props.onRename}
+                  dnd={dndFor(entry)}
                 />
               ))}
             </div>
@@ -490,6 +555,7 @@ export function FileBrowser(props: FileBrowserProps) {
                 onSelect={(e) => handleSelectClick(entry, e)}
                 onOpen={(e) => open(entry, e)}
                 onMenu={(x, y) => openMenu(entry, x, y)}
+                dnd={dndFor(entry)}
               />
             ))}
           </div>
@@ -633,6 +699,19 @@ interface ItemViewProps {
   onMenu: (x: number, y: number) => void;
 }
 
+/** True while one of our own items (not OS files) is being dragged. */
+function isItemDrag2() {
+  return draggedItems() !== null;
+}
+
+function DropHint({ label }: { label: string }) {
+  return (
+    <span className="pointer-events-none absolute right-3 top-1/2 z-10 -translate-y-1/2 animate-scale-in rounded-full bg-accent px-2.5 py-1 text-xs font-semibold text-accent-fg shadow-soft">
+      {label}
+    </span>
+  );
+}
+
 /** Small icons next to a name: globe = anyone with the link, people = shared with N accounts. */
 function SharingBadge({ entry }: { entry: Entry }) {
   const sharing = entry.item.sharing;
@@ -667,7 +746,9 @@ function Row({
   onDownload,
   onShare,
   onRename,
+  dnd,
 }: ItemViewProps & {
+  dnd: DndBindings;
   readOnly?: boolean;
   columns: Record<ColumnKey, boolean>;
   onDownload: (f: DriveFile) => void;
@@ -677,20 +758,27 @@ function Row({
   const isFile = entry.kind === 'file';
   const pending = isFile && entry.item.status === 'pending';
   const manageable = !readOnly && !(entry.kind === 'folder' && entry.item.isRoot);
+  const drop = useDropTarget(dnd.accepts, dnd.onDrop);
 
   return (
     <div
       role="row"
       aria-selected={selected}
+      draggable={dnd.draggable}
+      onDragStart={dnd.onDragStart}
+      onDragEnd={dnd.onDragEnd}
+      {...drop.props}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
       }}
       className={cn(
         'group relative flex h-[var(--row-h)] items-center gap-3 px-4 transition-colors duration-100',
-        selected ? 'bg-accent/[0.06]' : 'hover:bg-hover/70',
+        drop.over ? 'bg-accent/[0.1] ring-2 ring-inset ring-accent' : selected ? 'bg-accent/[0.06]' : 'hover:bg-hover/70',
+        dnd.dragging && 'opacity-40',
       )}
     >
+      {drop.over && <DropHint label={isItemDrag2() ? 'Move here' : 'Upload here'} />}
       {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
       {canSelect && (
         <div className="hidden w-4 sm:block">
@@ -704,7 +792,7 @@ function Row({
         disabled={pending}
         className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
       >
-        <ItemIcon file={isFile ? entry.item : undefined} folder={!isFile} />
+        <ItemIcon file={isFile ? entry.item : undefined} folder={entry.kind === 'folder' ? entry.item : undefined} />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="flex items-center gap-2">
             <span className="truncate text-sm font-medium text-fg" title={entry.item.name}>
@@ -777,22 +865,33 @@ function Row({
   );
 }
 
-function Card({ entry, selected, anySelected, canSelect, showOwner, showExtensions, dateFormat, onSelect, onOpen, onMenu }: ItemViewProps & { anySelected: boolean }) {
+function Card({ entry, selected, anySelected, canSelect, showOwner, showExtensions, dateFormat, onSelect, onOpen, onMenu, dnd }: ItemViewProps & { anySelected: boolean; dnd: DndBindings }) {
   const isFile = entry.kind === 'file';
   const pending = isFile && entry.item.status === 'pending';
+  const drop = useDropTarget(dnd.accepts, dnd.onDrop);
   return (
     <div
+      draggable={dnd.draggable}
+      onDragStart={dnd.onDragStart}
+      onDragEnd={dnd.onDragEnd}
+      {...drop.props}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
       }}
       className={cn(
         'group relative flex flex-col overflow-hidden rounded-xl border bg-surface transition-all duration-150',
-        selected ? 'border-accent ring-2 ring-accent/25' : 'border-line hover:-translate-y-px hover:border-line-strong hover:shadow-md',
+        drop.over
+          ? 'scale-[1.02] border-accent ring-4 ring-accent/30'
+          : selected
+            ? 'border-accent ring-2 ring-accent/25'
+            : 'border-line hover:-translate-y-px hover:border-line-strong hover:shadow-md',
+        dnd.dragging && 'opacity-40',
       )}
     >
+      {drop.over && <DropHint label={isItemDrag2() ? 'Move here' : 'Upload here'} />}
       <button onClick={onOpen} disabled={pending} className="relative aspect-[4/3] w-full overflow-hidden border-b border-line disabled:cursor-default">
-        <CardPreview file={isFile ? entry.item : undefined} folder={!isFile} />
+        <CardPreview file={isFile ? entry.item : undefined} folder={entry.kind === 'folder' ? entry.item : undefined} />
         {pending && (
           <span className="absolute bottom-2 left-2">
             <Pill tone="warn" pulse>

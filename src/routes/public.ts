@@ -63,8 +63,8 @@ function publicFile(f: FileRow) {
 }
 
 function publicFolder(f: FolderRow) {
-  const { id, name, updatedAt } = serializeFolder(f);
-  return { id, name, updatedAt };
+  const { id, name, updatedAt, icon, color } = serializeFolder(f);
+  return { id, name, updatedAt, icon, color };
 }
 
 /** attachment header that survives non-ASCII names (RFC 6266 / 5987). */

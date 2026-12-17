@@ -586,6 +586,33 @@ Public endpoints (no auth, `src/routes/public.ts`):
   ZIP64 past 4 GB). Counts a download. This is the one public path
   whose bytes go through Node rather than directly from MinIO.
 
+### Drag and drop, folder uploads, custom folder icons
+
+- **Move by dragging** (`frontend/src/lib/dragItems.ts`): drag a row or
+  card (or the whole selection) onto a folder, a breadcrumb (move up),
+  or Bin in the sidebar (delete, honouring "confirm before Bin"). A
+  toast offers **Undo** for moves. The dragged items live in module
+  state, not `dataTransfer`, because `dataTransfer` can't be read during
+  `dragover`; a custom MIME type keeps in-app drags apart from OS files.
+  HTML5 drag and drop doesn't exist on touch screens; Move in the menu
+  still covers phones.
+- **Drop from the computer**: anywhere uploads into the current folder,
+  onto a folder row uploads into that folder. Whole folders are walked
+  recursively and their structure recreated (`lib/folderUpload.ts`);
+  an existing folder with the same name is merged into, not duplicated.
+  "New > Upload folder" does the same through a folder picker.
+- **Upload queue**: `enqueueUpload` runs at most 3 files at once (each
+  file already runs 3 parts in parallel), so a 500-file folder doesn't
+  open 1500 connections. Failed uploads are now reported (e.g. "3 files
+  skipped because a file with that name is already there") instead of
+  failing silently.
+- **Custom folder icons/colours**: right-click > Customise. Migration
+  `008_folder_appearance.sql` adds nullable `folders.icon` / `.color`
+  holding short keys from `lib/folderStyles.tsx` (unknown keys fall back
+  to the default). `PATCH /folders/:id` accepts `icon`/`color` (string
+  or `null`); an appearance-only change doesn't bump `updated_at`. Shown
+  in lists, grid, Move dialog, Bin and public share pages.
+
 ### Exposing MinIO for direct browser upload/download
 
 Presigned URLs are signed for whatever host is configured as

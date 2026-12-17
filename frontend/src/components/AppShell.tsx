@@ -8,11 +8,17 @@ import { Sidebar } from './Sidebar';
 import { UploadPanel } from './UploadPanel';
 import { ThemeToggle } from './ThemeToggle';
 import { cn, IconButton, Pill } from './ui';
+import { isItemDrag, useDropTarget } from '../lib/dragItems';
 
 export interface Crumb {
   label: string;
   onClick?: () => void;
+  /** Folder id: makes the crumb a drop target for dragged items. */
+  id?: string;
 }
+
+/** Where dragged items were dropped outside the file list. */
+export type ShellDropTarget = { kind: 'folder'; id: string; name: string } | { kind: 'bin' };
 
 interface AppShellProps {
   children: ReactNode;
@@ -20,6 +26,8 @@ interface AppShellProps {
   crumbs?: Crumb[];
   /** Right-hand side of the header, e.g. the primary "New" button. */
   actions?: ReactNode;
+  /** Enables dropping dragged items on breadcrumbs (move up) and Bin (delete). */
+  onDropItems?: (target: ShellDropTarget) => void;
 }
 
 /** Live "is the NAS answering" indicator, from /healthz. */
@@ -44,7 +52,7 @@ function ServerStatus() {
  * used by every authenticated page. Below md the sidebar becomes an
  * off-canvas drawer toggled from the header.
  */
-export function AppShell({ children, crumbs = [], actions }: AppShellProps) {
+export function AppShell({ children, crumbs = [], actions, onDropItems }: AppShellProps) {
   const { user, logout } = useAuth();
   const { settings } = useSettings();
   const [navOpen, setNavOpen] = useState(false);
@@ -76,7 +84,13 @@ export function AppShell({ children, crumbs = [], actions }: AppShellProps) {
           navOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <Sidebar isAdmin={user?.isAdmin} email={user?.email} onLogout={logout} onNavigate={() => setNavOpen(false)} />
+        <Sidebar
+          isAdmin={user?.isAdmin}
+          email={user?.email}
+          onLogout={logout}
+          onNavigate={() => setNavOpen(false)}
+          onDropToBin={onDropItems ? () => onDropItems({ kind: 'bin' }) : undefined}
+        />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -92,12 +106,7 @@ export function AppShell({ children, crumbs = [], actions }: AppShellProps) {
                 <Fragment key={`${c.label}-${i}`}>
                   <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-fg-subtle', i === 0 && 'hidden sm:block')} />
                   {c.onClick && !last ? (
-                    <button
-                      onClick={c.onClick}
-                      className="min-w-0 truncate rounded px-1 text-fg-muted transition-colors hover:text-fg"
-                    >
-                      {c.label}
-                    </button>
+                    <CrumbButton crumb={c} onDropItems={onDropItems} />
                   ) : (
                     <span className={cn('min-w-0 truncate px-1', last ? 'font-medium text-fg' : 'text-fg-muted')}>{c.label}</span>
                   )}
@@ -128,6 +137,26 @@ export function AppShell({ children, crumbs = [], actions }: AppShellProps) {
 
       <UploadPanel />
     </div>
+  );
+}
+
+/** A breadcrumb that also accepts dragged items ("move up to here"). */
+function CrumbButton({ crumb, onDropItems }: { crumb: Crumb; onDropItems?: (t: ShellDropTarget) => void }) {
+  const drop = useDropTarget(
+    (e) => !!onDropItems && !!crumb.id && isItemDrag(e),
+    () => onDropItems?.({ kind: 'folder', id: crumb.id!, name: crumb.label }),
+  );
+  return (
+    <button
+      onClick={crumb.onClick}
+      {...drop.props}
+      className={cn(
+        'min-w-0 truncate rounded px-1 transition-all',
+        drop.over ? 'bg-accent px-2 py-0.5 text-accent-fg' : 'text-fg-muted hover:text-fg',
+      )}
+    >
+      {crumb.label}
+    </button>
   );
 }
 

@@ -120,9 +120,12 @@ const patchFolderSchema = z
   .object({
     name: folderNameSchema.optional(),
     parentId: z.string().uuid('parentId must be a valid UUID').optional(),
+    // Appearance: a key from the frontend's fixed set, or null to reset.
+    icon: z.string().regex(/^[a-z0-9-]{1,32}$/, 'icon must be a short key').nullable().optional(),
+    color: z.string().regex(/^[a-z]{1,16}$/, 'color must be a short key').nullable().optional(),
   })
-  .refine((body) => body.name !== undefined || body.parentId !== undefined, {
-    message: 'At least one of name or parentId must be provided',
+  .refine((b) => b.name !== undefined || b.parentId !== undefined || b.icon !== undefined || b.color !== undefined, {
+    message: 'At least one of name, parentId, icon or color must be provided',
   });
 
 foldersRouter.patch(
@@ -131,11 +134,22 @@ foldersRouter.patch(
   validate(patchFolderSchema),
   asyncHandler(async (req, res) => {
     const { id } = req.params as unknown as z.infer<typeof uuidParamSchema>;
-    const { name, parentId } = req.body as z.infer<typeof patchFolderSchema>;
+    const { name, parentId, icon, color } = req.body as z.infer<typeof patchFolderSchema>;
 
     const folder = await getOwnedFolder(pool, id, req.user!.id);
     if (folder.is_root) {
-      throw new ForbiddenError('The root folder cannot be renamed or moved');
+      throw new ForbiddenError('The root folder cannot be renamed, moved or restyled');
+    }
+
+    // Appearance-only change: don't bump updated_at ("Modified" should
+    // mean the contents or name changed, not that you recoloured it).
+    if (name === undefined && parentId === undefined) {
+      const { rows } = await pool.query<FolderRow>(
+        `UPDATE folders SET icon = $1, color = $2 WHERE id = $3 RETURNING *`,
+        [icon === undefined ? folder.icon : icon, color === undefined ? folder.color : color, id],
+      );
+      res.status(200).json(serializeFolder(rows[0]!));
+      return;
     }
 
     let newParentId = folder.parent_id;
@@ -153,10 +167,10 @@ foldersRouter.patch(
 
     try {
       const { rows } = await pool.query<FolderRow>(
-        `UPDATE folders SET name = $1, parent_id = $2, updated_at = now()
+        `UPDATE folders SET name = $1, parent_id = $2, icon = $4, color = $5, updated_at = now()
          WHERE id = $3
          RETURNING *`,
-        [newName, newParentId, id],
+        [newName, newParentId, id, icon === undefined ? folder.icon : icon, color === undefined ? folder.color : color],
       );
       res.status(200).json(serializeFolder(rows[0]!));
     } catch (err: unknown) {
