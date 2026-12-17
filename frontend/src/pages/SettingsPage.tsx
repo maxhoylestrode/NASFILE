@@ -16,6 +16,7 @@ import {
   User,
   List,
   LayoutGrid,
+  MonitorDown,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
@@ -27,12 +28,14 @@ import { Brand } from '../components/Brand';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Button, Input, Segmented, Switch, cn } from '../components/ui';
 import { formatDate } from '../lib/format';
+import { InstallAppControl } from '../components/InstallApp';
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'branding', label: 'Branding', icon: Type },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'layout', label: 'Layout', icon: LayoutPanelLeft },
   { id: 'files', label: 'Files', icon: Files },
+  { id: 'app', label: 'App', icon: MonitorDown },
   { id: 'account', label: 'Account', icon: User },
 ];
 
@@ -375,6 +378,16 @@ export function SettingsPage() {
             </Row>
             <Row label="Confirm before moving to Bin">
               <Switch label="Confirm before moving to Bin" checked={s.confirmBin} onChange={(v) => update({ confirmBin: v })} />
+            </Row>
+          </Section>
+
+          {/* App */}
+          <Section id="app" title="App" description="Install it so it opens in its own window, with an icon on your taskbar, Dock or home screen.">
+            <Row
+              label="Install as an app"
+              description="Works in Chrome and Edge on Windows, Mac, Linux and Android, and Safari on iPhone. Uses your name, logo and accent colour."
+            >
+              <InstallAppControl />
             </Row>
           </Section>
 

@@ -6,6 +6,7 @@ import { api, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
 import { AppShell, PageHeader } from '../components/AppShell';
+import { OfflineNotice } from '../components/OfflineNotice';
 import { FileBrowser, type Entry } from '../components/FileBrowser';
 import { PromptModal } from '../components/PromptModal';
 import { MoveModal } from '../components/MoveModal';
@@ -14,6 +15,7 @@ import { PreviewModal } from '../components/PreviewModal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Alert, Button, Dropdown, EmptyState, MenuItem } from '../components/ui';
 import { formatBytes, plural } from '../lib/format';
+import { useOnline } from '../lib/useOnline';
 import { getPreviewKind, type PreviewKind } from '../lib/mediaType';
 import { enqueueUpload } from '../upload/uploadManager';
 import { collectDroppedFiles, filesFromPicker, uploadTree, type PendingUpload } from '../lib/folderUpload';
@@ -63,6 +65,11 @@ export function DrivePage() {
     queryKey: ['folder', currentId],
     queryFn: () => api.getFolder(currentId),
   });
+  const online = useOnline();
+  // "Can't reach the server" covers both real offline and the NAS being
+  // unreachable while the internet is fine: a failed fetch, not an HTTP
+  // error, is what tells us (navigator.onLine alone isn't reliable).
+  const unreachable = !data && (!online || (!!error && !(error instanceof ApiError)));
 
   // Breadcrumbs: the server's ancestor chain once loaded. Until then, use
   // the trail handed over in history state when we navigated here by
@@ -261,7 +268,8 @@ export function DrivePage() {
   const folderCount = data?.subfolders.length ?? 0;
   const fileCount = data?.files.length ?? 0;
   const totalBytes = (data?.files ?? []).reduce((sum, f) => sum + (f.status === 'complete' ? f.sizeBytes : 0), 0);
-  const currentName = error ? 'Folder not found' : path[path.length - 1].name;
+  const currentName =
+    error instanceof ApiError && error.status === 404 ? 'Folder not found' : path[path.length - 1].name;
   useEffect(() => {
     currentNameRef.current = currentName;
   }, [currentName]);
@@ -350,7 +358,7 @@ export function DrivePage() {
         <PageHeader
           title={currentName}
           description={
-            error ? undefined : data ? (
+            error || unreachable ? undefined : data ? (
               <>
                 {plural(folderCount, 'folder')}, {plural(fileCount, 'file')}
                 {totalBytes > 0 && <> · {formatBytes(totalBytes)}</>}. Drag files anywhere to upload.
@@ -371,9 +379,11 @@ export function DrivePage() {
           resetKey={currentId}
           folders={data?.subfolders ?? []}
           files={data?.files ?? []}
-          isLoading={isLoading}
+          isLoading={isLoading && !unreachable}
           error={
-            error ? (
+            unreachable ? (
+              <OfflineNotice online={online} />
+            ) : error ? (
               <div className="flex flex-col items-center gap-3 text-fg-muted">
                 <FolderX className="h-6 w-6 text-fg-subtle" strokeWidth={1.5} />
                 <span>{error instanceof ApiError && error.status === 404 ? "This folder doesn't exist anymore, or it's in the Bin." : 'Failed to load this folder.'}</span>

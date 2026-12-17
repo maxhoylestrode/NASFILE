@@ -95,6 +95,7 @@ a real running app boot, not just unit tests), and pushed to `main`.
 | Folder location in URL (survives refresh) | done | `/drive/:id`, `/shared/:id`; `ancestors` on `GET /folders/:id`, trimmed for share visitors |
 | Share links v2 (anyone-with-link for files + folders) | done | copyable links, expiry, download count, zip, `/s/:token` page with Discord preview, migration 007 |
 | Drag and drop (move, folder upload) + custom folder icons | done | undo toast, 3-file upload queue, migration 008 |
+| Installable web app (PWA) | done | branded manifest/icons from admin settings, minimal service worker, Install button |
 | Settings page + per-account sync | done | `/settings`, `GET/PUT /me/preferences`, migration 006 (additive) |
 
 Nothing is currently in progress. The visual redesign (Phases 1-5) is

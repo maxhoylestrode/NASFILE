@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import { formatBytes } from '../lib/format';
 import { useSettings } from '../settings/SettingsContext';
 import { Brand } from './Brand';
+import { InstallAppCard } from './InstallApp';
 import { cn, IconButton } from './ui';
 import { isItemDrag, useDropTarget } from '../lib/dragItems';
 
@@ -105,6 +106,7 @@ export function Sidebar({ isAdmin, email, onLogout, onNavigate, onDropToBin }: S
       </nav>
 
       <div className="shrink-0 space-y-2 p-2.5">
+        <InstallAppCard />
         {settings.showStorageCard && (
           <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-soft">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-fg-muted">
