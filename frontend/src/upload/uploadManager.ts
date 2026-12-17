@@ -121,6 +121,24 @@ export async function startUpload({ file, folderId, onProgress }: StartUploadOpt
     await uploadMissingParts(record, file, resume.missingParts, onProgress);
   } else {
     const init = await api.initiateUpload(folderId, file.name, file.size, file.type || 'application/octet-stream');
+    if (init.completed) {
+      // Empty file: the server already stored it, nothing to upload.
+      upsert({
+        key,
+        fileId: init.fileId,
+        uploadId: '',
+        folderId,
+        name: file.name,
+        sizeBytes: 0,
+        partSize: 0,
+        totalParts: 0,
+        completedParts: {},
+        bytesUploaded: 0,
+        status: 'done',
+      } as UploadRecord);
+      setTimeout(() => remove(key), 2500);
+      return;
+    }
     record = {
       key,
       fileId: init.fileId,

@@ -645,6 +645,98 @@ window, taskbar/Dock/home-screen icon, opens instantly.
   a failed token refresh only signs you out if the server actually
   rejected the token (not on a network blip or a 5xx mid-deploy).
 
+### Sync groundwork: devices, change feed, safe replace, My Computers
+
+Server-side foundations for a desktop sync app (phase 1 of 3: this, then
+a one-way backup app, then two-way sync). Migration
+`009_sync_foundation.sql`, additive.
+
+**Device sign-in** (`src/routes/devices.ts`). The device code flow, so the
+app never sees your password:
+
+1. App: `POST /devices/link {name, platform}` (no auth) returns
+   `{linkId, pollSecret, code: "K7QM-2HXP", approveUrl, expiresAt}`.
+2. The app opens `approveUrl` (`/link?code=...`). The signed-in user sees
+   the device name, compares the code, and clicks Allow or Deny
+   (`POST /devices/link/:code/approve|deny`, user session only).
+3. App: `POST /devices/link/poll {linkId, pollSecret}` every ~2s gets
+   `pending` / `denied` / `expired`, then `{status: 'approved', token}`
+   **once**. Requests expire after 10 minutes.
+
+Device tokens look like `silo_dev_...`. Only a SHA-256 hash is stored.
+`requireAuth` accepts them anywhere a browser session works, setting
+`req.deviceId`. `requireUserSession` blocks them from account-level
+actions: approving or signing out devices, invites, and changing
+settings. `GET /devices` lists devices, `PATCH /devices/:id {name}`
+renames (a device may rename itself), and `DELETE /devices/:id` signs a
+device out immediately (user session only). Rate limits: 10 sign-in
+starts per 15 min per IP, 600 polls per 10 min.
+
+**Versions.** `files.version` and `folders.version` start at 1 and are
+bumped *by database triggers* on any change a sync client cares about:
+content (`storage_key`), name, location, or Bin state. Thumbnails, icons
+and colours don't count. No code path can forget.
+
+**Change feed** (`src/routes/sync.ts`):
+
+- `GET /sync/snapshot[?folderId=]` returns every live folder and complete
+  file under a folder (default: the whole drive) plus a `cursor`, read
+  in one `REPEATABLE READ` transaction, so snapshot and cursor are the
+  same instant.
+- `GET /sync/changes?cursor=N[&limit=500][&wait=0..30]` returns
+  `{changes, cursor, hasMore, reset}`. Each change is the *latest state*
+  of an item (`{type, id, seq, deleted: false, folder|file}`) or
+  `{deleted: true}` (Bin, permanently deleted). Files still uploading
+  are left out until their upload completes. With `wait`, an empty
+  result is held open until something changes or the wait ends, woken
+  by Postgres `LISTEN/NOTIFY` (`src/lib/syncNotify.ts`). `reset: true`
+  means the history the client needed was pruned: take a new snapshot.
+- Entries are written by triggers on `files` and `folders`
+  (`sync_changes`), so uploads, renames, moves, the Bin, restores and
+  the purge scripts are all covered. **Ordering guarantee:** the
+  trigger takes a per-owner transaction-scoped advisory lock, so for any
+  one user, sequence order equals commit order. A client that has read
+  up to N can never later miss a smaller N committed by a slower
+  transaction. Different users never block each other.
+- `npm run purge-trash` prunes feed entries older than 90 days and
+  records `sync_meta.pruned_through`.
+- Scope: the caller's own files. Things shared *with* you aren't part of
+  your sync.
+
+**Safe replace uploads.** `POST /files/uploads {replaceFileId, ifVersion,
+sizeBytes, mimeType?, contentHash?}` uploads new contents for an existing
+file. It's refused with `409 VERSION_CONFLICT` if the file isn't at
+`ifVersion`, and checked again on `complete`. Meanwhile the upload lives
+in a hidden pending row (`files.replaces_file_id`), invisible in
+listings and the feed. On complete, the new bytes are swapped into the
+original row in one transaction: same id, `version + 1`, old object
+deleted afterwards. If the file changed or went to the Bin mid-upload,
+the new bytes are thrown away and the client gets `VERSION_CONFLICT`, so
+it can keep both copies instead of overwriting. `contentHash` (hex
+SHA-256, client-supplied, not verified) is stored and returned so
+clients can skip uploading identical files.
+
+**Empty files.** `sizeBytes: 0` used to be rejected. Now the empty object
+is written immediately and the response is `{completed: true, file}`
+with no parts (new files and replacements alike). The web uploader
+handles this.
+
+**My Computers.** One system folder per user (`folders.system =
+'computers'`, top level, created on first use), with one folder per
+device under it (`folders.device_id`).
+
+- `POST /sync/device-folder` (device token) creates or returns this
+  device's folder. Duplicate names become "Laptop (2)".
+- `GET /sync/computers` returns its id, or `null` until a device has
+  used it.
+- The Computers folder can't be renamed, moved, deleted or link-shared,
+  and nothing can be created, uploaded or moved directly into it. Device
+  folders behave like any other folder.
+
+Index note: 001's "one top-level folder per owner" index is narrowed to
+`system IS NULL`, so Computers can sit beside the root. The root is
+still unique.
+
 ### Exposing MinIO for direct browser upload/download
 
 Presigned URLs are signed for whatever host is configured as

@@ -10,6 +10,8 @@ import { filesRouter } from './routes/files';
 import { sharesRouter } from './routes/shares';
 import { publicRouter } from './routes/public';
 import { meRouter } from './routes/me';
+import { devicesRouter } from './routes/devices';
+import { syncRouter } from './routes/sync';
 import { sharePreviewTags } from './lib/sharePreview';
 import { iconPng, instanceBrand, manifest, normaliseIconParams } from './lib/appBranding';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler';
@@ -64,6 +66,8 @@ export function createApp() {
   app.use('/files', filesRouter);
   app.use('/shares', sharesRouter);
   app.use('/me', meRouter);
+  app.use('/devices', devicesRouter);
+  app.use('/sync', syncRouter);
   // Deliberately unauthenticated — see routes/public.ts.
   app.use('/public', publicRouter);
 

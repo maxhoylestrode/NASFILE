@@ -12,6 +12,9 @@ export interface FolderRow {
   deleted_at: Date | null;
   icon: string | null;
   color: string | null;
+  system: 'computers' | null;
+  device_id: string | null;
+  version: number;
 }
 
 export interface FileRow {
@@ -30,6 +33,10 @@ export interface FileRow {
   created_at: Date;
   updated_at: Date;
   deleted_at: Date | null;
+  version: number;
+  content_hash: string | null;
+  replaces_file_id: string | null;
+  replaces_version: number | null;
 }
 
 export type Queryable = Pick<Pool | PoolClient, 'query'>;
@@ -249,6 +256,9 @@ export function serializeFolder(f: FolderRow) {
     isRoot: f.is_root,
     icon: f.icon ?? null,
     color: f.color ?? null,
+    system: f.system ?? null,
+    deviceId: f.device_id ?? null,
+    version: f.version ?? 1,
     createdAt: f.created_at,
     updatedAt: f.updated_at,
     deletedAt: f.deleted_at,
@@ -263,6 +273,8 @@ export function serializeFile(f: FileRow) {
     mimeType: f.mime_type,
     sizeBytes: Number(f.size_bytes),
     status: f.status,
+    version: f.version ?? 1,
+    contentHash: f.content_hash ?? null,
     createdAt: f.created_at,
     updatedAt: f.updated_at,
     deletedAt: f.deleted_at,

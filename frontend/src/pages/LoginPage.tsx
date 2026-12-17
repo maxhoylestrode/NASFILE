@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { AuthLayout } from '../components/AuthLayout';
 import { Alert, Button, Field, Input } from '../components/ui';
@@ -7,6 +7,10 @@ import { Alert, Button, Field, Input } from '../components/ui';
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Only same-site paths: never follow an absolute URL from state.
+  const from = (location.state as { from?: string } | null)?.from;
+  const returnTo = from && from.startsWith('/') && !from.startsWith('//') ? from : '/';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +22,7 @@ export function LoginPage() {
     setError(null);
     try {
       await login(email, password);
-      navigate('/');
+      navigate(returnTo, { replace: true });
     } catch {
       setError('Invalid email or password');
     } finally {

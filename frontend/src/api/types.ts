@@ -23,6 +23,11 @@ export interface Folder {
   /** Custom look, keys from lib/folderStyles.tsx; null = default. */
   icon?: string | null;
   color?: string | null;
+  /** 'computers' for the My Computers folder. */
+  system?: 'computers' | null;
+  /** Set on a device's own folder under Computers. */
+  deviceId?: string | null;
+  version?: number;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -46,6 +51,8 @@ export interface DriveFile {
   mimeType: string | null;
   sizeBytes: number;
   status: FileStatus;
+  version?: number;
+  contentHash?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -67,6 +74,9 @@ export interface FolderContents {
 }
 
 export interface InitiateUploadResponse {
+  /** True for empty files: stored immediately, no parts to upload. */
+  completed?: boolean;
+  file?: DriveFile;
   fileId: string;
   uploadId: string;
   partSize: number;
@@ -204,4 +214,21 @@ export interface SharedWithMeResponse {
 export interface PreferencesResponse {
   preferences: Record<string, unknown> | null;
   updatedAt: string | null;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  platform: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  revoked: boolean;
+  current: boolean;
+}
+
+export interface DeviceLinkInfo {
+  code: string;
+  name: string;
+  platform: string;
+  expiresAt: string;
 }

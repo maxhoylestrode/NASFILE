@@ -26,6 +26,14 @@ import { generateImageThumbnail, generateVideoThumbnail, acquireThumbnailSlot } 
 import { logger } from '../logger';
 
 export const filesRouter = Router();
+
+/** Only device folders live directly under "Computers"; nothing else may be put there. */
+async function assertNotComputersRoot(folderId: string) {
+  const { rows } = await pool.query<{ system: string | null }>('SELECT system FROM folders WHERE id = $1', [folderId]);
+  if (rows[0]?.system === 'computers') {
+    throw new BadRequestError('Computers only holds one folder per device. Put files inside a device folder.');
+  }
+}
 filesRouter.use(requireAuth);
 
 class PayloadTooLargeError extends HttpError {
@@ -34,20 +42,107 @@ class PayloadTooLargeError extends HttpError {
   }
 }
 
-// POST /files/uploads — initiate a multipart upload. Returns presigned
-// PUT URLs for every part; the client uploads parts directly to MinIO.
-const initiateUploadSchema = z.object({
-  folderId: z.string().uuid('folderId must be a valid UUID'),
-  name: folderNameSchema,
-  sizeBytes: z.coerce.number().int().positive('sizeBytes must be a positive integer'),
-  mimeType: z.string().max(255).optional(),
-});
+class VersionConflictError extends HttpError {
+  constructor(message = 'This file changed since you last saw it') {
+    super(409, 'VERSION_CONFLICT', message);
+  }
+}
+
+/**
+ * Swaps a freshly uploaded object in as the new contents of `originalId`,
+ * but only if the original is still at `expectedVersion` and not in the
+ * Bin. Otherwise the new object is thrown away and VERSION_CONFLICT is
+ * returned, so a sync client can keep both copies instead of one edit
+ * silently overwriting another. The version bump and change-feed entry
+ * come from the database triggers (migration 009).
+ */
+async function swapInReplacement(opts: {
+  ownerId: string;
+  originalId: string;
+  expectedVersion: number;
+  newKey: string;
+  sizeBytes: number;
+  mimeType: string | null;
+  contentHash: string | null;
+  pendingRowId?: string;
+}): Promise<FileRow> {
+  const client = await pool.connect();
+  let replaced: FileRow;
+  let oldKeys: (string | null)[] = [];
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query<FileRow>(
+      'SELECT * FROM files WHERE id = $1 AND owner_id = $2 FOR UPDATE',
+      [opts.originalId, opts.ownerId],
+    );
+    const original = rows[0];
+    if (!original || original.deleted_at || original.status !== 'complete' || original.version !== opts.expectedVersion) {
+      await client.query('ROLLBACK');
+      if (opts.pendingRowId) await pool.query('DELETE FROM files WHERE id = $1', [opts.pendingRowId]);
+      await deleteObject(opts.newKey).catch(() => undefined);
+      throw new VersionConflictError(
+        !original || original.deleted_at
+          ? 'The file was deleted or moved to the Bin while you were uploading'
+          : `The file changed while you were uploading (now version ${original.version}, expected ${opts.expectedVersion})`,
+      );
+    }
+    oldKeys = [original.storage_key, original.thumbnail_key];
+    // Delete the pending row first: it holds the new storage_key, which
+    // is UNIQUE, and is about to move onto the original row.
+    if (opts.pendingRowId) await client.query('DELETE FROM files WHERE id = $1', [opts.pendingRowId]);
+    const upd = await client.query<FileRow>(
+      `UPDATE files SET storage_key = $1, size_bytes = $2, mime_type = COALESCE($3, mime_type), content_hash = $4,
+              thumbnail_status = 'none', thumbnail_key = NULL, updated_at = now()
+       WHERE id = $5 RETURNING *`,
+      [opts.newKey, opts.sizeBytes, opts.mimeType, opts.contentHash, original.id],
+    );
+    await client.query('COMMIT');
+    replaced = upd.rows[0]!;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+  // Old bytes go only after the swap is committed; failure here just
+  // leaves an orphan object, never a file pointing at nothing.
+  for (const key of oldKeys) if (key) await deleteObject(key).catch(() => undefined);
+  return replaced;
+}
+
+// POST /files/uploads — start an upload. Returns presigned PUT URLs for
+// every part; the client uploads parts directly to MinIO.
+//   New file:          { folderId, name, sizeBytes, mimeType?, contentHash? }
+//   Replace contents:  { replaceFileId, ifVersion, sizeBytes, mimeType?, contentHash? }
+//     -> only succeeds if the file is still at `ifVersion` (else 409
+//        VERSION_CONFLICT), checked again when the upload completes.
+// Empty (0-byte) files are written immediately and come back with
+// `completed: true` and the finished file; there's nothing to upload.
+const initiateUploadSchema = z
+  .object({
+    folderId: z.string().uuid('folderId must be a valid UUID').optional(),
+    name: folderNameSchema.optional(),
+    replaceFileId: z.string().uuid().optional(),
+    ifVersion: z.coerce.number().int().positive().optional(),
+    sizeBytes: z.coerce.number().int().min(0, 'sizeBytes must not be negative'),
+    mimeType: z.string().max(255).optional(),
+    contentHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/i, 'contentHash must be a hex SHA-256')
+      .transform((v) => v.toLowerCase())
+      .optional(),
+  })
+  .refine((b) => (b.replaceFileId ? b.ifVersion !== undefined : b.folderId !== undefined && b.name !== undefined), {
+    message: 'Give folderId and name for a new file, or replaceFileId and ifVersion to replace one',
+  });
 
 filesRouter.post(
   '/uploads',
   validate(initiateUploadSchema),
   asyncHandler(async (req, res) => {
-    const { folderId, name, sizeBytes, mimeType } = req.body as z.infer<typeof initiateUploadSchema>;
+    const body = req.body as z.infer<typeof initiateUploadSchema>;
+    const { sizeBytes, mimeType, contentHash } = body;
+    const ownerId = req.user!.id;
 
     if (sizeBytes > config.MAX_UPLOAD_SIZE_BYTES) {
       throw new PayloadTooLargeError(
@@ -55,7 +150,59 @@ filesRouter.post(
       );
     }
 
-    await getOwnedFolder(pool, folderId, req.user!.id); // 404s if missing/not-owned
+    let folderId: string;
+    let name: string;
+    let original: FileRow | null = null;
+    if (body.replaceFileId) {
+      original = await getOwnedFile(pool, body.replaceFileId, ownerId);
+      if (original.status !== 'complete') throw new ConflictError('That file is still uploading');
+      if (original.version !== body.ifVersion) {
+        throw new VersionConflictError(`The file is at version ${original.version}, not ${body.ifVersion}`);
+      }
+      folderId = original.folder_id;
+      name = original.name;
+    } else {
+      folderId = body.folderId!;
+      name = body.name!;
+      await getOwnedFolder(pool, folderId, ownerId); // 404s if missing/not-owned
+      await assertNotComputersRoot(folderId);
+    }
+
+    const fileId = uuidv4();
+    const storageKey = buildObjectKey(ownerId, fileId);
+
+    // Empty files: nothing to upload in parts (and multipart needs at
+    // least one non-empty part on some S3 implementations), so write the
+    // empty object directly and finish now.
+    if (sizeBytes === 0) {
+      await putObject(storageKey, Buffer.alloc(0), mimeType || 'application/octet-stream');
+      if (original) {
+        const file = await swapInReplacement({
+          ownerId,
+          originalId: original.id,
+          expectedVersion: original.version,
+          newKey: storageKey,
+          sizeBytes: 0,
+          mimeType: mimeType ?? null,
+          contentHash: contentHash ?? null,
+        });
+        res.status(200).json({ completed: true, file: serializeFile(file), fileId: file.id, parts: [], totalParts: 0 });
+        return;
+      }
+      try {
+        const { rows } = await pool.query<FileRow>(
+          `INSERT INTO files (id, owner_id, folder_id, name, mime_type, size_bytes, storage_key, status, content_hash)
+           VALUES ($1, $2, $3, $4, $5, 0, $6, 'complete', $7) RETURNING *`,
+          [fileId, ownerId, folderId, name, mimeType ?? null, storageKey, contentHash ?? null],
+        );
+        res.status(201).json({ completed: true, file: serializeFile(rows[0]!), fileId, parts: [], totalParts: 0 });
+      } catch (err) {
+        await deleteObject(storageKey).catch(() => undefined);
+        if (isUniqueViolation(err)) throw new ConflictError('A file with this name already exists in this folder');
+        throw err;
+      }
+      return;
+    }
 
     const partSize = config.UPLOAD_PART_SIZE_BYTES;
     const totalParts = Math.max(1, Math.ceil(sizeBytes / partSize));
@@ -63,15 +210,27 @@ filesRouter.post(
       throw new BadRequestError('File is too large for the configured part size (exceeds 10,000 parts)');
     }
 
-    const fileId = uuidv4();
-    const storageKey = buildObjectKey(req.user!.id, fileId);
     const uploadId = await createMultipartUpload(storageKey);
 
     try {
       await pool.query(
-        `INSERT INTO files (id, owner_id, folder_id, name, mime_type, size_bytes, storage_key, status, upload_id, part_size_bytes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)`,
-        [fileId, req.user!.id, folderId, name, mimeType ?? null, sizeBytes, storageKey, uploadId, partSize],
+        `INSERT INTO files (id, owner_id, folder_id, name, mime_type, size_bytes, storage_key, status, upload_id,
+                            part_size_bytes, content_hash, replaces_file_id, replaces_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11, $12)`,
+        [
+          fileId,
+          ownerId,
+          folderId,
+          name,
+          mimeType ?? null,
+          sizeBytes,
+          storageKey,
+          uploadId,
+          partSize,
+          contentHash ?? null,
+          original?.id ?? null,
+          original?.version ?? null,
+        ],
       );
     } catch (err: unknown) {
       // Row insert failed (most likely a duplicate name in this folder) —
@@ -91,6 +250,7 @@ filesRouter.post(
     );
 
     res.status(201).json({
+      completed: false,
       fileId,
       uploadId,
       partSize,
@@ -184,6 +344,23 @@ filesRouter.post(
     }
 
     await completeMultipartUpload(file.storage_key!, file.upload_id, parts);
+
+    if (file.replaces_file_id) {
+      // A replacement: swap the new bytes in as the original file (same
+      // id, version + 1), or 409 if it changed meanwhile.
+      const replaced = await swapInReplacement({
+        ownerId: req.user!.id,
+        originalId: file.replaces_file_id,
+        expectedVersion: file.replaces_version ?? 0,
+        newKey: file.storage_key!,
+        sizeBytes: Number(file.size_bytes),
+        mimeType: file.mime_type,
+        contentHash: file.content_hash,
+        pendingRowId: file.id,
+      });
+      res.status(200).json(serializeFile(replaced));
+      return;
+    }
 
     const { rows } = await pool.query<FileRow>(
       `UPDATE files SET status = 'complete', upload_id = NULL, updated_at = now()
@@ -341,6 +518,7 @@ filesRouter.patch(
     let newFolderId = file.folder_id;
     if (folderId !== undefined) {
       await getOwnedFolder(pool, folderId, req.user!.id); // 404s if missing/not-owned
+      await assertNotComputersRoot(folderId);
       newFolderId = folderId;
     }
     const newName = name ?? file.name;

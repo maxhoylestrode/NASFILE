@@ -42,7 +42,7 @@ foldersRouter.get(
         [id, folder.owner_id],
       ),
       pool.query<FileRow>(
-        'SELECT * FROM files WHERE folder_id = $1 AND owner_id = $2 AND deleted_at IS NULL ORDER BY name',
+        'SELECT * FROM files WHERE folder_id = $1 AND owner_id = $2 AND deleted_at IS NULL AND replaces_file_id IS NULL ORDER BY name',
         [id, folder.owner_id],
       ),
       getFolderAncestors(pool, folder, req.user!.id),
@@ -96,7 +96,10 @@ foldersRouter.post(
 
     // Confirms the parent exists and belongs to this user before insert,
     // so a bad parentId reports 404 rather than an opaque FK violation.
-    await getOwnedFolder(pool, parentId, req.user!.id);
+    const parent = await getOwnedFolder(pool, parentId, req.user!.id);
+    if (parent.system === 'computers') {
+      throw new BadRequestError('Computers only holds one folder per device. Create folders inside a device folder.');
+    }
 
     try {
       const { rows } = await pool.query<FolderRow>(
@@ -137,8 +140,8 @@ foldersRouter.patch(
     const { name, parentId, icon, color } = req.body as z.infer<typeof patchFolderSchema>;
 
     const folder = await getOwnedFolder(pool, id, req.user!.id);
-    if (folder.is_root) {
-      throw new ForbiddenError('The root folder cannot be renamed, moved or restyled');
+    if (folder.is_root || folder.system === 'computers') {
+      throw new ForbiddenError(`The ${folder.is_root ? 'root' : 'Computers'} folder cannot be renamed, moved or restyled`);
     }
 
     // Appearance-only change: don't bump updated_at ("Modified" should
@@ -157,7 +160,10 @@ foldersRouter.patch(
       if (parentId === id) {
         throw new BadRequestError('A folder cannot be moved into itself');
       }
-      await getOwnedFolder(pool, parentId, req.user!.id); // 404s if missing/not-owned
+      const target = await getOwnedFolder(pool, parentId, req.user!.id); // 404s if missing/not-owned
+      if (target.system === 'computers') {
+        throw new BadRequestError('Computers only holds one folder per device');
+      }
       if (await isSameOrAncestor(pool, id, parentId)) {
         throw new BadRequestError('Cannot move a folder into its own subtree');
       }
@@ -196,8 +202,8 @@ foldersRouter.delete(
   asyncHandler(async (req, res) => {
     const { id } = req.params as unknown as z.infer<typeof uuidParamSchema>;
     const folder = await getOwnedFolder(pool, id, req.user!.id, { includeTrashed: true });
-    if (folder.is_root) {
-      throw new ForbiddenError('The root folder cannot be deleted');
+    if (folder.is_root || folder.system === 'computers') {
+      throw new ForbiddenError(`The ${folder.is_root ? 'root' : 'Computers'} folder cannot be deleted`);
     }
 
     const descendantIds = await getDescendantFolderIds(pool, id);

@@ -56,6 +56,20 @@ async function main() {
     logger.info({ folderId: folder.id, name: folder.name }, 'Purged trashed folder');
   }
 
+  // Sync change feed: keep 90 days. A desktop client that's been off for
+  // longer gets `reset: true` from GET /sync/changes and re-reads a
+  // snapshot, so nothing is lost, it just re-checks everything.
+  const { rows: pruned } = await pool.query<{ max: string | null }>(
+    `WITH gone AS (DELETE FROM sync_changes WHERE at < now() - interval '90 days' RETURNING seq)
+     SELECT max(seq)::text AS max FROM gone`,
+  );
+  if (pruned[0]?.max) {
+    await pool.query('UPDATE sync_meta SET pruned_through = GREATEST(pruned_through, $1) WHERE id = 1', [pruned[0].max]);
+    logger.info({ prunedThrough: pruned[0].max }, 'Pruned old sync changes');
+  }
+  // Device sign-in requests are only useful for 10 minutes.
+  await pool.query(`DELETE FROM device_links WHERE expires_at < now() - interval '1 day'`);
+
   await pool.end();
 }
 

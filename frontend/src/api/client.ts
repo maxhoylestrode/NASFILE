@@ -15,6 +15,8 @@ import type {
   ShareResource,
   ListSharesResponse,
   ShareLink,
+  Device,
+  DeviceLinkInfo,
   PublicLinkInfo,
   SharedWithMeResponse,
   PreferencesResponse,
@@ -205,6 +207,14 @@ export const api = {
     ),
 
   getSharedWithMe: () => request<SharedWithMeResponse>('/shares/with-me'),
+
+  getDevices: () => request<{ devices: Device[] }>('/devices'),
+  renameDevice: (id: string, name: string) => request<Device>(`/devices/${id}`, { method: 'PATCH', body: { name } }),
+  revokeDevice: (id: string) => request<void>(`/devices/${id}`, { method: 'DELETE' }),
+  getDeviceLink: (code: string) => request<DeviceLinkInfo>(`/devices/link/${encodeURIComponent(code)}`),
+  decideDeviceLink: (code: string, decision: 'approve' | 'deny') =>
+    request<{ status: string; name: string }>(`/devices/link/${encodeURIComponent(code)}/${decision}`, { method: 'POST' }),
+  getComputersFolder: () => request<{ folderId: string | null }>('/sync/computers'),
 
   getPreferences: () => request<PreferencesResponse>('/me/preferences'),
   putPreferences: (preferences: Record<string, unknown>) =>
