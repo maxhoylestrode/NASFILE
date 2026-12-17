@@ -217,6 +217,22 @@ async function computersRoot(ownerId: string, create: boolean): Promise<FolderRo
   }
 }
 
+// GET /sync/roots -> where a client can start browsing your drive: your
+// root ("My Drive") and the Computers folder (null until a device made it).
+// Lets a desktop app offer "sync a folder from your drive" without a
+// browser session.
+syncRouter.get(
+  '/roots',
+  asyncHandler(async (req, res) => {
+    const { rows } = await pool.query<{ id: string }>(
+      'SELECT id FROM folders WHERE owner_id = $1 AND is_root = true',
+      [req.user!.id],
+    );
+    const computers = await computersRoot(req.user!.id, false);
+    res.status(200).json({ rootFolderId: rows[0]?.id ?? null, computersFolderId: computers?.id ?? null });
+  }),
+);
+
 // GET /sync/computers -> the Computers folder id (null until a device has used it).
 syncRouter.get(
   '/computers',

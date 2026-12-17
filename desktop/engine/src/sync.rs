@@ -1,6 +1,6 @@
 //! One backup pass over one folder: local disk -> server. One-way: the
-//! server copy follows the computer, never the other way round (two-way
-//! sync is phase 3 and builds on the same pieces).
+//! server copy follows the computer. Two-way sync lives in `twoway.rs`
+//! and reuses the pieces here.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -17,12 +17,12 @@ use crate::state::{FileEntry, State};
 
 /// A file modified this recently is probably still being written (a
 /// download, an export, Word mid-save). It's picked up on a later pass.
-const SETTLE_TIME: Duration = Duration::from_secs(2);
+pub(crate) const SETTLE_TIME: Duration = Duration::from_secs(2);
 
 /// Safety valve: if a folder that had at least this many backed-up files
 /// suddenly looks completely empty, assume something's wrong (drive not
 /// mounted, cloud placeholder, permissions) and delete nothing.
-const EMPTY_FOLDER_GUARD: usize = 10;
+pub(crate) const EMPTY_FOLDER_GUARD: usize = 10;
 
 #[derive(Debug, Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +34,14 @@ pub struct Report {
     pub unchanged: u64,
     pub busy: u64,
     pub bytes_uploaded: u64,
+    /// Two-way sync only: files fetched from the drive.
+    pub downloaded: u64,
+    pub bytes_downloaded: u64,
+    /// Two-way sync only: files removed here because they were deleted on
+    /// the drive (they go to the system Recycle Bin / Trash).
+    pub removed_here: u64,
+    /// Edits on both sides: both versions kept, one as a "conflicted copy".
+    pub conflicts: u64,
     pub errors: Vec<FileError>,
     /// Set when deletions were held back by the safety valve.
     pub warning: Option<String>,
@@ -52,6 +60,7 @@ pub struct FileError {
 pub enum Event {
     Scanning { backup_id: String },
     Uploading { backup_id: String, path: String, size: u64, index: u64, total: u64 },
+    Downloading { backup_id: String, path: String, size: u64, index: u64, total: u64 },
 }
 
 /// Errors that stop the whole pass (vs. per-file errors in the report).
@@ -63,6 +72,8 @@ pub enum PassError {
     Offline(String),
     #[error("the folder {0} isn't there (unplugged drive?); nothing was changed on the server")]
     LocalMissing(PathBuf),
+    #[error("the folder on the drive was deleted or moved to the Bin; nothing was changed on this computer")]
+    RemoteMissing,
     #[error("{0}")]
     Other(String),
 }
@@ -82,14 +93,15 @@ impl From<anyhow::Error> for PassError {
     }
 }
 
-struct LocalFile {
-    rel: String,
-    abs: PathBuf,
-    size: u64,
-    mtime_ns: i64,
+#[derive(Debug, Clone)]
+pub(crate) struct LocalFile {
+    pub rel: String,
+    pub abs: PathBuf,
+    pub size: u64,
+    pub mtime_ns: i64,
 }
 
-fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -97,11 +109,11 @@ fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-fn parent_rel(rel: &str) -> &str {
+pub(crate) fn parent_rel(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(p, _)| p).unwrap_or("")
 }
 
-fn file_name(rel: &str) -> &str {
+pub(crate) fn file_name(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(_, n)| n).unwrap_or(rel)
 }
 
@@ -121,7 +133,7 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 
 /// Walks the folder. Skips junk, symlinks (never follow them out of the
 /// folder) and anything unreadable.
-fn scan(root: &Path) -> (Vec<LocalFile>, HashSet<String>, Vec<FileError>) {
+pub(crate) fn scan(root: &Path) -> (Vec<LocalFile>, HashSet<String>, Vec<FileError>) {
     let mut files = Vec::new();
     let mut dirs = HashSet::new();
     let mut errors = Vec::new();
@@ -316,7 +328,7 @@ impl Pass<'_> {
     }
 
     /// The backup's own folder on the server, e.g. Computers/Laptop/Documents.
-    async fn ensure_backup_root(&self, backup: &mut Backup) -> Result<String, PassError> {
+    pub(crate) async fn ensure_backup_root(&self, backup: &mut Backup) -> Result<String, PassError> {
         if let Some(id) = &backup.remote_folder_id {
             match self.api.get_folder(id).await {
                 Ok(_) => {
@@ -361,7 +373,7 @@ impl Pass<'_> {
     }
 
     /// Remote folder for a local directory, creating the chain as needed.
-    async fn ensure_dir(&self, bid: &str, root_id: &str, rel_dir: &str) -> Result<String, PassError> {
+    pub(crate) async fn ensure_dir(&self, bid: &str, root_id: &str, rel_dir: &str) -> Result<String, PassError> {
         if rel_dir.is_empty() {
             return Ok(root_id.to_string());
         }
@@ -392,7 +404,7 @@ impl Pass<'_> {
         Ok(id)
     }
 
-    fn record(&self, bid: &str, f: &LocalFile, sha: &str, rf: &RemoteFile) -> Result<(), PassError> {
+    pub(crate) fn record(&self, bid: &str, f: &LocalFile, sha: &str, rf: &RemoteFile) -> Result<(), PassError> {
         // If the file changed while uploading, don't vouch for it: the next
         // pass sees a different size/mtime and uploads the newer version.
         let still_same = std::fs::metadata(&f.abs).map(|m| m.len() == f.size && mtime_ns(&m) == f.mtime_ns).unwrap_or(false);
@@ -452,13 +464,24 @@ impl Pass<'_> {
         match self.api.upload(UploadTarget::Replace { file_id: &k.remote_id, if_version: k.remote_version }, &f.abs, f.size, sha).await {
             Ok(rf) => Ok(rf),
             Err(e) if e.is_version_conflict() || e.is_not_found() => {
-                // Someone changed it on the server (renamed it in the web app,
-                // say). This is a backup, so the computer's copy wins: find
-                // the file's current version and replace that. If it's gone
-                // (deleted, or in the Bin), upload a fresh copy.
+                // Someone changed it on the server. This is a backup, so the
+                // computer's copy wins the name, but if the *contents* were
+                // changed elsewhere (another computer syncing this folder two
+                // way), that edit is kept as a conflicted copy rather than
+                // silently overwritten. A rename or move on the web only
+                // changes metadata, so then we just replace the current
+                // version. If it's gone (deleted, or in the Bin), upload fresh.
                 let dir = self.ensure_dir(bid, root_id, parent_rel(&f.rel)).await?;
-                let current = self.api.get_folder(&dir).await.ok().and_then(|l| l.files.into_iter().find(|x| x.id == k.remote_id));
+                let listing = self.api.get_folder(&dir).await.ok();
+                let current = listing.as_ref().and_then(|l| l.files.iter().find(|x| x.id == k.remote_id).cloned());
                 match current {
+                    Some(cur) if cur.content_hash.as_deref().is_some_and(|h| h != k.sha256) => {
+                        let taken: HashSet<String> = listing.map(|l| l.files.into_iter().map(|x| x.name).collect()).unwrap_or_default();
+                        let keep_as = conflict_name(&cur.name, None, |n| taken.contains(n));
+                        self.api.move_file(&cur.id, Some(&keep_as), None).await?;
+                        self.state.remove_file(bid, &k.rel_path)?;
+                        self.upload_new(bid, root_id, f, sha).await
+                    }
                     Some(cur) => Ok(self
                         .api
                         .upload(UploadTarget::Replace { file_id: &cur.id, if_version: cur.version }, &f.abs, f.size, sha)
@@ -485,5 +508,59 @@ impl Pass<'_> {
             Err(e) if e.is_not_found() || e.is_conflict() => Ok(None),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+/// `notes.md` -> `notes (conflicted copy, Work Laptop, 2026-12-17).md`,
+/// numbered if that's taken too. Without a device name (we don't always
+/// know who made an edit): `notes (conflicted copy, 2026-12-17).md`.
+pub(crate) fn conflict_name(name: &str, device: Option<&str>, taken: impl Fn(&str) -> bool) -> String {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+        _ => (name, String::new()),
+    };
+    let date = today_utc();
+    let label = match device {
+        Some(d) if !d.trim().is_empty() => format!("conflicted copy, {}, {date}", d.trim()),
+        _ => format!("conflicted copy, {date}"),
+    };
+    for n in 1..1000 {
+        let candidate = if n == 1 { format!("{stem} ({label}){ext}") } else { format!("{stem} ({label} {n}){ext}") };
+        if !taken(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{stem} ({label} {}){ext}", uuid::Uuid::new_v4().simple())
+}
+
+/// YYYY-MM-DD (UTC), without pulling in a date library.
+pub(crate) fn today_utc() -> String {
+    let days = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_names() {
+        let d = today_utc();
+        assert_eq!(conflict_name("notes.md", Some("Laptop"), |_| false), format!("notes (conflicted copy, Laptop, {d}).md"));
+        assert_eq!(conflict_name("Makefile", None, |_| false), format!("Makefile (conflicted copy, {d})"));
+        assert_eq!(conflict_name(".bashrc", None, |_| false), format!(".bashrc (conflicted copy, {d})"));
+        let first = format!("a (conflicted copy, X, {d}).txt");
+        assert_eq!(conflict_name("a.txt", Some("X"), |n| n == first), format!("a (conflicted copy, X, {d} 2).txt"));
+        assert_eq!(d.len(), 10);
     }
 }

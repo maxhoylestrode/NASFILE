@@ -737,6 +737,90 @@ Index note: 001's "one top-level folder per owner" index is narrowed to
 `system IS NULL`, so Computers can sit beside the root. The root is
 still unique.
 
+- `GET /sync/roots` returns `{rootFolderId, computersFolderId}` (either
+  can be `null`): where a client starts browsing, e.g. RackNAS's "Sync a
+  folder from your drive" picker.
+
+**Content hash rule.** `contentHash` is optional for new uploads (the
+browser doesn't compute one) but **required** when replacing contents
+(`replaceFileId`): a request without it gets 400. Sync clients rely on
+"a file's hash only changes when its contents do": a version bump on a
+file with no hash is therefore always a rename/move, never an edit.
+
+### Two-way sync (RackNAS, phase 3)
+
+All of this is client-side, in `desktop/engine/src/twoway.rs`; the server
+needs nothing beyond the sync API above. Each folder pair in the engine's
+config has a `mode`: `backup` (one way, `sync.rs`) or `sync`.
+
+Per pass, for one synced folder:
+
+1. `GET /sync/snapshot?folderId=` gives the drive's side, which is
+   turned into a path map. Names that can't exist locally (Windows
+   reserved names and characters, case-only clashes on Windows/macOS,
+   ignored junk) are skipped and reported, never renamed.
+2. The local side is a stat-only walk. The **base** is the state DB
+   (`files`/`dirs` tables, shared with backup mode): size, mtime, sha256,
+   remote id and version per path, as last agreed by both sides.
+3. **Drive-side moves first, by id.** A base folder whose id now sits at
+   another path is renamed on disk (outermost first), and the DB is
+   re-keyed (`State::rename_tree`). Then the same for single files.
+4. **Local moves, by content.** A new local file whose sha256 matches a
+   base file that vanished locally (and is unchanged on the drive) is
+   moved on the drive with `PATCH /files/:id`.
+5. **Three-way merge per path** (local L, base B, remote R):
+
+   | L | B | R | Action |
+   |---|---|---|---|
+   | - | - | yes | download |
+   | yes | - | - | upload new |
+   | yes | - | yes | same hash: record; else conflict copy |
+   | - | yes | yes | R changed: download again; else delete on drive (Bin) |
+   | yes | yes | - | L changed: upload again; else local file to OS trash |
+   | yes | yes | yes | only L changed: replace (`ifVersion`); only R changed: download; both: same hash = record, else conflict copy |
+
+   "R changed" = different file id at that path, or a content hash that
+   differs from the base. "L changed" = size/mtime differ *and* sha256
+   differs. Conflict: the local file is renamed to
+   `name (conflicted copy, <device>, <date>).ext` and uploaded, the
+   drive's copy is downloaded to the original name.
+6. **Folders:** created on whichever side lacks them; deleted on the
+   other side when they were in the base, are gone on one side and
+   nothing new is inside.
+
+Details that matter:
+
+- **Busy files** (mtime under 2 s old and not exactly as recorded) are
+  skipped. A base file missing locally is not deleted on the drive while a
+  busy file of the same size exists (it's probably a fresh move), and its
+  folder isn't deleted either.
+- **Downloads** go to `.racknas-tmp-<uuid>` beside the target (ignored by
+  the scanner), are checked against `contentHash` and size, then renamed
+  over the target only if the target still matches the base.
+- **Local deletes** use the `trash` crate (Recycle Bin / Trash /
+  freedesktop trash), falling back to `<config dir>/trash/<timestamp>/`.
+- **Safety valves:** missing local root or 404 on the drive folder stops
+  the pass; either side suddenly empty while the base has 10+ files stops
+  it with a warning.
+- **Wake-ups:** besides the file watcher and the 10-minute rescan, a task
+  in `engine.rs` long-polls `GET /sync/changes?cursor&wait=25` from the
+  oldest snapshot cursor among synced folders, and triggers a pass when a
+  change touches an id (or parent/folder id) seen in a synced folder.
+- **Backup-mode conflicts:** when a backup replace gets a version conflict
+  and the drive's hash differs from the base (someone else edited the
+  contents), the drive copy is renamed to `name (conflicted copy,
+  <date>).ext` and the computer's version is uploaded under the name.
+- **Picking a drive folder** (`engine/src/subscribe.rs`): must be your own
+  (snapshot succeeds), not the Computers folder, not this device's own
+  folder, and must not overlap a folder already configured (same, inside,
+  or containing). Folders added this way can't be switched to backup mode.
+
+Tested by `e2e-twoway` (two real engine binaries plus web-API edits
+against Postgres + S3): 47 checks covering the table above, conflicts,
+renames/moves both ways, delete-vs-edit, OS trash, fingerprint-less files,
+the live feed (browser upload on the laptop in under a second), and the
+safety valves.
+
 ### Exposing MinIO for direct browser upload/download
 
 Presigned URLs are signed for whatever host is configured as

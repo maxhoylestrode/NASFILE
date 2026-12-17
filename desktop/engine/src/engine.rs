@@ -1,10 +1,12 @@
 //! The long-running sync loop: watches the chosen folders, runs backup
-//! passes when things change (and every 10 minutes regardless), and
-//! publishes status for the UI.
+//! and two-way sync passes when things change (and every 10 minutes
+//! regardless), and publishes status for the UI. For two-way folders a
+//! second task long-polls the server's change feed, so edits made on the
+//! drive (web app, another computer) arrive within seconds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebounceEventResult};
@@ -12,9 +14,10 @@ use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
 use crate::api::Client;
-use crate::config::{Config, TokenStore};
+use crate::config::{Config, Mode, TokenStore};
 use crate::state::State;
 use crate::sync::{Event, Pass, PassError, Report};
+use crate::twoway::TwoWay;
 
 const FULL_SCAN_EVERY: Duration = Duration::from_secs(10 * 60);
 const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
@@ -29,7 +32,23 @@ impl Paths {
     pub fn in_dir(dir: &std::path::Path) -> Self {
         Self { config: dir.join("config.json"), state_db: dir.join("state.db") }
     }
+
+    /// Where files removed by sync go when the system trash isn't usable.
+    pub fn fallback_trash(&self) -> PathBuf {
+        self.config.parent().map(|p| p.join("trash")).unwrap_or_else(|| PathBuf::from("racknas-trash"))
+    }
 }
+
+/// What the change-feed watcher needs to know from the last passes.
+#[derive(Default)]
+struct Feed {
+    /// Change-feed position already covered by a pass.
+    cursor: i64,
+    /// Ids of every folder/file inside a two-way folder.
+    ids: HashSet<String>,
+}
+
+const FEED_WAIT_SECS: u32 = 25;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +116,9 @@ impl EngineHandle {
 pub fn spawn(paths: Paths, tokens: Arc<dyn TokenStore>) -> EngineHandle {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (status_tx, status_rx) = watch::channel(Status::default());
-    tokio::spawn(run(paths, tokens, cmd_rx, cmd_tx.clone(), status_tx));
+    let feed = Arc::new(Mutex::new(Feed::default()));
+    tokio::spawn(watch_feed(paths.clone(), tokens.clone(), feed.clone(), cmd_tx.clone()));
+    tokio::spawn(run(paths, tokens, feed, cmd_rx, cmd_tx.clone(), status_tx));
     EngineHandle { commands: cmd_tx, status: status_rx }
 }
 
@@ -108,6 +129,7 @@ fn now_secs() -> u64 {
 async fn run(
     paths: Paths,
     tokens: Arc<dyn TokenStore>,
+    feed: Arc<Mutex<Feed>>,
     mut cmds: mpsc::UnboundedReceiver<Command>,
     self_tx: mpsc::UnboundedSender<Command>,
     status: watch::Sender<Status>,
@@ -182,7 +204,7 @@ async fn run(
             dirty = false;
             next_full = tokio::time::Instant::now() + FULL_SCAN_EVERY;
             publish_counts(Phase::Syncing, None, None, None, &reports);
-            let outcome = run_all(&paths, &cfg, &state, token.unwrap_or_default(), &status, &mut reports).await;
+            let outcome = run_all(&paths, &cfg, &state, token.unwrap_or_default(), &status, &mut reports, &feed).await;
             match outcome {
                 Ok(()) => {
                     retry_delay = Duration::from_secs(30);
@@ -227,7 +249,7 @@ async fn run(
     }
 }
 
-/// One pass over every enabled backup. Per-folder problems are recorded
+/// One pass over every enabled folder. Per-folder problems are recorded
 /// and the rest carry on; sign-out and offline stop the round.
 async fn run_all(
     paths: &Paths,
@@ -236,6 +258,7 @@ async fn run_all(
     token: String,
     status: &watch::Sender<Status>,
     reports: &mut HashMap<String, (Option<Report>, Option<String>)>,
+    feed: &Mutex<Feed>,
 ) -> Result<(), PassError> {
     let server = cfg.server_url.as_deref().unwrap_or_default();
     let api = Client::new(server, Some(token)).map_err(PassError::from)?;
@@ -253,6 +276,12 @@ async fn run_all(
         let status = status.clone();
         move |e: Event| status.send_modify(|s| s.current = Some(e))
     };
+    let device_name = cfg.device_name.clone().unwrap_or_else(crate::signin::default_device_name);
+    let trash = paths.fallback_trash();
+    let mut feed_ids: HashSet<String> = HashSet::new();
+    let mut feed_cursor: Option<i64> = None;
+    let mut all_ok = true;
+
     for i in 0..cfg.backups.len() {
         if !cfg.backups[i].enabled {
             continue;
@@ -261,7 +290,36 @@ async fn run_all(
             cfg.backups.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, b)| b.remote_folder_id.clone()).collect();
         let mut backup = cfg.backups[i].clone();
         let pass = Pass { api: &api, state, device_folder_id: &device_folder, mirror_deletes: cfg.mirror_deletes, claimed_roots: &claimed, on_event: &on_event };
-        let result = pass.run(&mut backup).await;
+        let result = match backup.mode {
+            Mode::Backup => pass.run(&mut backup).await,
+            Mode::Sync => {
+                let res = async {
+                    if !backup.local_path.is_dir() {
+                        return Err(PassError::LocalMissing(backup.local_path.clone()));
+                    }
+                    // A folder switched from backup to sync that never got
+                    // its drive folder yet: make it the usual way.
+                    let root_id = match backup.remote_folder_id.clone() {
+                        Some(id) => id,
+                        None => pass.ensure_backup_root(&mut backup).await?,
+                    };
+                    let tw = TwoWay { api: &api, state, device_name: &device_name, fallback_trash: &trash, on_event: &on_event };
+                    tw.run(&backup, &root_id).await
+                }
+                .await;
+                match res {
+                    Ok(o) => {
+                        feed_ids.extend(o.ids);
+                        feed_cursor = Some(feed_cursor.map_or(o.cursor, |c| c.min(o.cursor)));
+                        Ok(o.report)
+                    }
+                    Err(e) => {
+                        all_ok = false;
+                        Err(e)
+                    }
+                }
+            }
+        };
         if backup.remote_folder_id != cfg.backups[i].remote_folder_id {
             // Re-read before saving so we don't clobber edits made meanwhile.
             let mut fresh = Config::load(&paths.config).unwrap_or_else(|_| cfg.clone());
@@ -281,5 +339,66 @@ async fn run_all(
             }
         }
     }
+
+    // Tell the feed watcher what we've covered. The cursor is the *oldest*
+    // listing among the two-way folders, so nothing between listings is
+    // skipped; if a two-way folder failed, it isn't advanced at all (the
+    // periodic retry covers that folder).
+    let mut f = feed.lock().unwrap_or_else(|e| e.into_inner());
+    f.ids = feed_ids;
+    if let (Some(c), true) = (feed_cursor, all_ok) {
+        f.cursor = f.cursor.max(c);
+    }
     Ok(())
+}
+
+/// Long-polls the server's change feed while any two-way folder exists,
+/// and asks for a pass when something inside one of them changed.
+async fn watch_feed(paths: Paths, tokens: Arc<dyn TokenStore>, feed: Arc<Mutex<Feed>>, tx: mpsc::UnboundedSender<Command>) {
+    let mut cursor: i64 = 0;
+    loop {
+        if tx.is_closed() {
+            return;
+        }
+        let cfg = Config::load(&paths.config).unwrap_or_default();
+        let wanted = cfg.signed_in() && !cfg.paused && cfg.backups.iter().any(|b| b.enabled && b.mode == Mode::Sync);
+        let token = tokens.get().ok().flatten();
+        let (covered, ids) = {
+            let f = feed.lock().unwrap_or_else(|e| e.into_inner());
+            (f.cursor, f.ids.clone())
+        };
+        let (Some(token), Some(server), true, true) = (token, cfg.server_url.as_deref(), wanted, covered > 0) else {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        };
+        cursor = cursor.max(covered);
+        let Ok(api) = Client::new(server, Some(token)) else {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            continue;
+        };
+        match api.changes(cursor, FEED_WAIT_SECS).await {
+            Ok(page) => {
+                if page.reset {
+                    cursor = 0;
+                    feed.lock().unwrap_or_else(|e| e.into_inner()).cursor = 0;
+                    let _ = tx.send(Command::SyncNow);
+                    continue;
+                }
+                let relevant = page.changes.iter().any(|c| {
+                    let field = |obj: &str, key: &str| c.get(obj).and_then(|o| o.get(key)).and_then(|v| v.as_str()).map(str::to_owned);
+                    let candidates = [
+                        c.get("id").and_then(|v| v.as_str()).map(str::to_owned),
+                        field("folder", "parentId"),
+                        field("file", "folderId"),
+                    ];
+                    candidates.into_iter().flatten().any(|id| ids.contains(&id))
+                });
+                cursor = cursor.max(page.cursor);
+                if relevant {
+                    let _ = tx.send(Command::SyncNow);
+                }
+            }
+            Err(_) => tokio::time::sleep(Duration::from_secs(30)).await,
+        }
+    }
 }
