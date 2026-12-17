@@ -3190,7 +3190,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "racknas-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "racknas-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "racknas-engine",
@@ -3224,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "racknas-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "futures-util",

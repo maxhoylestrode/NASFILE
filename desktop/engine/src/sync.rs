@@ -218,22 +218,27 @@ impl Pass<'_> {
         let mut missing: Vec<&FileEntry> = known.values().filter(|k| !present.contains(k.rel_path.as_str())).collect();
         missing.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
 
-        // Fingerprint everything that needs it (off the async runtime).
-        let mut hashed: Vec<(&LocalFile, Option<&FileEntry>, String)> = Vec::new();
-        for (f, k) in work {
-            let p = f.abs.clone();
-            match tokio::task::spawn_blocking(move || sha256_file(&p)).await {
-                Ok(Ok(h)) => hashed.push((f, k, h)),
-                Ok(Err(e)) => report.errors.push(FileError { path: f.rel.clone(), message: format!("can't read: {e}") }),
-                Err(e) => report.errors.push(FileError { path: f.rel.clone(), message: e.to_string() }),
-            }
-        }
-
+        // One file at a time: fingerprint it, then upload it, so a big first
+        // backup starts landing on the drive (and the counts move) straight
+        // away instead of after every file has been read.
         // Renames/moves: a "new" file with exactly the same content as a
         // file that disappeared is the same file under a new name.
         let mut claimed: HashSet<String> = HashSet::new();
-        let total = hashed.len() as u64;
-        for (i, (f, k, sha)) in hashed.into_iter().enumerate() {
+        let total = work.len() as u64;
+        for (i, (f, k)) in work.into_iter().enumerate() {
+            (self.on_event)(Event::Uploading { backup_id: bid.clone(), path: f.rel.clone(), size: f.size, index: i as u64 + 1, total });
+            let p = f.abs.clone();
+            let sha = match tokio::task::spawn_blocking(move || sha256_file(&p)).await {
+                Ok(Ok(h)) => h,
+                Ok(Err(e)) => {
+                    report.errors.push(FileError { path: f.rel.clone(), message: format!("can't read: {e}") });
+                    continue;
+                }
+                Err(e) => {
+                    report.errors.push(FileError { path: f.rel.clone(), message: e.to_string() });
+                    continue;
+                }
+            };
             let res: Result<(), PassError> = async {
                 if let Some(k) = k {
                     if k.sha256 == sha {

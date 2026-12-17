@@ -272,9 +272,32 @@ async fn run_all(
         let _ = cfg.save(&paths.config);
     }
 
-    let on_event = {
-        let status = status.clone();
-        move |e: Event| status.send_modify(|s| s.current = Some(e))
+    // Progress for the UI. Also refreshes the folder's file/size counts
+    // now and then mid-pass (at most once a second), so a long first
+    // backup visibly fills up instead of saying "0 files" until the end.
+    let last_counts = std::sync::Mutex::new(std::time::Instant::now());
+    let on_event = |e: Event| {
+        let busy_id = match &e {
+            Event::Uploading { backup_id, .. } | Event::Downloading { backup_id, .. } => Some(backup_id.clone()),
+            Event::Scanning { .. } => None,
+        };
+        let counts = busy_id.and_then(|id| {
+            let mut last = last_counts.lock().unwrap_or_else(|p| p.into_inner());
+            if last.elapsed() < Duration::from_secs(1) {
+                return None;
+            }
+            *last = std::time::Instant::now();
+            state.counts(&id).ok().map(|c| (id, c))
+        });
+        status.send_modify(|s| {
+            s.current = Some(e);
+            if let Some((id, (files, bytes))) = counts {
+                if let Some(b) = s.backups.iter_mut().find(|b| b.id == id) {
+                    b.files = files;
+                    b.bytes = bytes;
+                }
+            }
+        })
     };
     let device_name = cfg.device_name.clone().unwrap_or_else(crate::signin::default_device_name);
     let trash = paths.fallback_trash();
