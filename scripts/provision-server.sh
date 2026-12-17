@@ -39,6 +39,10 @@ apt-get update -qq
 # before anything tries to use them.
 apt-get install -y -qq curl ca-certificates gnupg lsb-release
 
+# ffmpeg: video thumbnails (images work without it, videos just show a
+# plain icon). Cheap to install up front instead of a silent gap later.
+apt-get install -y -qq ffmpeg || warn "Couldn't install ffmpeg; video thumbnails will be off until you install it."
+
 # .env is set up here, early, and every section below writes its own
 # credential into it the moment that credential is generated — not
 # batched at the end. A previous version of this script batched all the
@@ -99,8 +103,16 @@ fi
 if [ -x /usr/local/bin/minio ]; then
   ok "MinIO binary already installed"
 else
-  bold "Downloading MinIO server..."
-  curl -fsSL -o /usr/local/bin/minio https://dl.min.io/server/minio/release/linux-amd64/minio
+  # MinIO publishes separate binaries per CPU architecture: amd64 for
+  # ordinary PCs/servers, arm64 for 64-bit ARM (Raspberry Pi 4/5 on a
+  # 64-bit OS, many small NAS boxes).
+  case "$(dpkg --print-architecture)" in
+    amd64) MINIO_ARCH=amd64 ;;
+    arm64) MINIO_ARCH=arm64 ;;
+    *) die "Unsupported CPU architecture '$(dpkg --print-architecture)'. Needs a 64-bit OS on x86_64 (amd64) or ARM (arm64)." ;;
+  esac
+  bold "Downloading MinIO server (linux-${MINIO_ARCH})..."
+  curl -fsSL -o /usr/local/bin/minio "https://dl.min.io/server/minio/release/linux-${MINIO_ARCH}/minio"
   chmod +x /usr/local/bin/minio
   ok "MinIO binary installed"
 fi
@@ -187,12 +199,17 @@ chown -R "$APP_USER:$APP_USER" "$REPO_ROOT"
 echo
 echo "MinIO needs a public hostname for presigned URLs to work in a browser"
 echo "(the app server and MinIO can be on this same box, but the browser has"
-echo "to reach MinIO directly — see README 'Exposing MinIO' section)."
+echo "to reach MinIO directly — see the 'Reverse proxy' section of README.md)."
 read -r -p "What domain will MinIO be reachable at once your reverse proxy is set up? (e.g. s3.yourdomain.com — DNS doesn't need to be live yet) " S3_DOMAIN
 if [ -n "$S3_DOMAIN" ]; then
   set_env MINIO_PUBLIC_URL "https://${S3_DOMAIN}"
 fi
-read -r -p "What domain will the APP itself be reachable at? (e.g. drive.yourdomain.com — just for the summary at the end, not stored anywhere) " APP_DOMAIN
+read -r -p "What domain will the APP itself be reachable at? (e.g. drive.yourdomain.com — used to build share links) " APP_DOMAIN
+if [ -n "$APP_DOMAIN" ]; then
+  # deploy.sh refuses to run with the placeholder still in place, and
+  # every public share link is built from this, so it has to be saved.
+  set_env PUBLIC_APP_URL "https://${APP_DOMAIN}"
+fi
 
 # --- 6. Hand off to deploy.sh as the app user --------------------------------
 bold "Handing off to scripts/deploy.sh as user '$APP_USER'..."
@@ -242,7 +259,7 @@ Proxy host 1 — the app:
 Proxy host 2 — MinIO:
   Domain:              ${S3_DOMAIN:-<you didn't give me one, use whatever you land on>}
   Forward to:           ${LAN_IP}:9000
-  Advanced config (required, see README "Exposing MinIO"):
+  Advanced config (required, see the "Reverse proxy" section of README.md):
     client_max_body_size 0;
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
@@ -250,6 +267,7 @@ Proxy host 2 — MinIO:
   signed against the exact hostname above, a changed Host header breaks
   every upload/download with SignatureDoesNotMatch.
 
-If you skipped naming domains just now: edit MINIO_PUBLIC_URL in .env
-once you've picked one, then \`sudo systemctl restart drive-clone\`.
+If you skipped naming domains just now: set PUBLIC_APP_URL and
+MINIO_PUBLIC_URL in .env once you've picked them, then
+\`sudo systemctl restart drive-clone\`.
 EOF
