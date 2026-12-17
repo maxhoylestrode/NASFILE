@@ -102,7 +102,7 @@ server, default port 5173) — Vite proxies `/auth`, `/invites`,
 `/folders`, `/files` back to port 3000 (see `frontend/vite.config.ts`),
 so the browser only ever talks to one origin even in dev.
 
-**Production:** `npm run build:all` builds the frontend first, then the
+**Production:** `npm run build:all` installs backend packages, builds the frontend first, then the
 backend. Express serves the built frontend as static files and falls
 back to `index.html` for client-side routes (`/login`, `/accept-invite`,
 etc.) — see the bottom of `src/app.ts`. One process, one Nginx Proxy

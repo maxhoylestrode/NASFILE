@@ -42,6 +42,13 @@ sudo -u drive-clone -H bash -c "cd /opt/drive-clone && npm run build:all && npm 
 systemctl restart drive-clone
 ```
 
+`build:all` installs backend *and* frontend packages before building
+(it didn't install backend ones until Dec 2026, which broke the first
+deploy that added a backend dependency). Always run these as the
+`drive-clone` user, not root: running npm as root in `/opt/drive-clone`
+leaves root-owned files the service user then can't overwrite. If that
+happens: `chown -R drive-clone:drive-clone /opt/drive-clone`.
+
 **Action needed on the live server (one-time):** `ffmpeg` must be
 installed on the NAS itself before the thumbnails feature works for
 videos (images work regardless — `sharp` has no system dependency). If
