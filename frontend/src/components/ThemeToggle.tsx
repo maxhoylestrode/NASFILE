@@ -1,17 +1,17 @@
 import { Moon, Sun } from 'lucide-react';
-import { useTheme } from '../theme/ThemeContext';
+import { useSettings } from '../settings/SettingsContext';
+import { IconButton } from './ui';
 
+/** Quick light/dark flip. "Follow system" lives on the Settings page. */
 export function ThemeToggle() {
-  const { theme, toggleTheme } = useTheme();
+  const { isDark, update } = useSettings();
   return (
-    <button
-      onClick={toggleTheme}
-      title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-      className="rounded p-1.5 text-slate-500 transition-colors duration-150 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700"
-    >
-      <span key={theme} className="inline-block animate-scale-in">
-        {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-      </span>
-    </button>
+    <span key={isDark ? 'dark' : 'light'} className="inline-flex animate-scale-in">
+      <IconButton
+        icon={isDark ? Sun : Moon}
+        label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        onClick={() => update({ theme: isDark ? 'light' : 'dark' })}
+      />
+    </span>
   );
 }

@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Folder as FolderIcon, Users } from 'lucide-react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Users } from 'lucide-react';
 import { api, ApiError } from '../api/client';
-import { AppShell } from '../components/AppShell';
-import { ItemRow } from '../components/ItemRow';
+import { AppShell, PageHeader } from '../components/AppShell';
+import { FileBrowser } from '../components/FileBrowser';
 import { PreviewModal } from '../components/PreviewModal';
-import { FileThumbnail } from '../components/FileThumbnail';
+import { Alert, EmptyState } from '../components/ui';
 import { getPreviewKind, type PreviewKind } from '../lib/mediaType';
+import { plural } from '../lib/format';
 import type { DriveFile, Folder } from '../api/types';
 
 type MediaItem = { file: DriveFile; kind: PreviewKind };
 
 function toMediaItems(files: DriveFile[] | undefined): MediaItem[] {
   return (files ?? [])
+    .filter((f) => f.status === 'complete')
     .map((file) => {
       const kind = getPreviewKind(file.name);
       return kind ? { file, kind } : null;
@@ -23,11 +26,14 @@ function toMediaItems(files: DriveFile[] | undefined): MediaItem[] {
 type Crumb = { id: string; name: string };
 
 export function SharedWithMePage() {
-  const [path, setPath] = useState<Crumb[]>([]); // empty = top-level "Shared with me" list
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { folderId } = useParams();
   const [actionError, setActionError] = useState<string | null>(null);
   const [previewStart, setPreviewStart] = useState<DriveFile | null>(null);
-  const insideSharedFolder = path.length > 0;
-  const currentId = insideSharedFolder ? path[path.length - 1].id : null;
+  // URL is the source of truth: /shared is the top-level list, /shared/:id a folder inside a share.
+  const insideSharedFolder = !!folderId;
+  const currentId = folderId ?? null;
 
   const topLevel = useQuery({
     queryKey: ['shared-with-me'],
@@ -41,10 +47,24 @@ export function SharedWithMePage() {
     enabled: insideSharedFolder,
   });
 
-  const mediaItems = insideSharedFolder ? toMediaItems(nested.data?.files) : toMediaItems(topLevel.data?.files);
+  const folders = insideSharedFolder ? (nested.data?.subfolders ?? []) : (topLevel.data?.folders ?? []);
+  const files = insideSharedFolder ? (nested.data?.files ?? []) : (topLevel.data?.files ?? []);
+  const loading = insideSharedFolder ? nested.isLoading : topLevel.isLoading;
+  const failed = insideSharedFolder ? nested.error : topLevel.error;
+  const mediaItems = toMediaItems(files);
 
-  const openFolder = (folder: Folder) => setPath((p) => [...p, { id: folder.id, name: folder.name }]);
-  const navigateTo = (index: number) => setPath((p) => (index < 0 ? [] : p.slice(0, index + 1)));
+  // Server returns the chain cut at the folder that was shared with you.
+  const stateCrumbs = (location.state as { crumbs?: Crumb[] } | null)?.crumbs;
+  const path: Crumb[] = !insideSharedFolder
+    ? []
+    : nested.data?.ancestors
+      ? nested.data.ancestors.map((a) => ({ id: a.id, name: a.name }))
+      : stateCrumbs && stateCrumbs[stateCrumbs.length - 1]?.id === currentId
+        ? stateCrumbs
+        : [{ id: currentId!, name: nested.data?.folder.name ?? '...' }];
+
+  const goTo = (crumbs: Crumb[]) =>
+    navigate(crumbs.length === 0 ? '/shared' : `/shared/${crumbs[crumbs.length - 1].id}`, { state: { crumbs } });
 
   const handleDownload = async (file: DriveFile) => {
     try {
@@ -55,135 +75,49 @@ export function SharedWithMePage() {
     }
   };
 
+  const title = insideSharedFolder ? path[path.length - 1].name : 'Shared with me';
+
   return (
     <>
-    <AppShell>
-            <div className="mb-4">
-              <nav className="flex flex-wrap items-center gap-1 text-sm text-slate-500 dark:text-slate-400">
-                <button
-                  onClick={() => navigateTo(-1)}
-                  className={`rounded px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-700 ${
-                    !insideSharedFolder ? 'font-medium text-slate-900 dark:text-slate-100' : ''
-                  }`}
-                >
-                  Shared with me
-                </button>
-                {path.map((crumb, i) => (
-                  <span key={crumb.id} className="flex items-center gap-1">
-                    <span className="text-slate-300 dark:text-slate-600">/</span>
-                    <button
-                      onClick={() => navigateTo(i)}
-                      className={`rounded px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-700 ${
-                        i === path.length - 1 ? 'font-medium text-slate-900 dark:text-slate-100' : ''
-                      }`}
-                    >
-                      {crumb.name}
-                    </button>
-                  </span>
-                ))}
-              </nav>
-            </div>
+      <AppShell
+        crumbs={[
+          { label: 'Shared with me', onClick: () => goTo([]) },
+          ...path.map((c, i) => ({ label: c.name, onClick: () => goTo(path.slice(0, i + 1)) })),
+        ]}
+      >
+        <PageHeader
+          title={title}
+          description={
+            loading
+              ? 'Loading...'
+              : `${plural(folders.length, 'folder')}, ${plural(files.length, 'file')}. View and download only.`
+          }
+        />
 
-            {actionError && (
-              <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
-                {actionError}
-              </p>
-            )}
+        {actionError && (
+          <div className="mb-4">
+            <Alert onDismiss={() => setActionError(null)}>{actionError}</Alert>
+          </div>
+        )}
 
-            <div className="animate-fade-in rounded-lg border border-slate-200 bg-white transition-colors duration-200 dark:border-slate-700 dark:bg-slate-800">
-              {!insideSharedFolder && (
-                <>
-                  {topLevel.isLoading && (
-                    <p className="p-6 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</p>
-                  )}
-                  {topLevel.data && topLevel.data.folders.length === 0 && topLevel.data.files.length === 0 && (
-                    <p className="p-10 text-center text-sm text-slate-400 dark:text-slate-500">
-                      Nothing's been shared with you yet.
-                    </p>
-                  )}
-                  {topLevel.data?.folders.map((folder) => (
-                    <button
-                      key={folder.id}
-                      onClick={() => openFolder(folder)}
-                      className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-700/50"
-                    >
-                      <FolderIcon className="h-5 w-5 shrink-0 text-indigo-500 dark:text-indigo-400" />
-                      <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100">
-                        {folder.name}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1 text-xs text-slate-400 dark:text-slate-500">
-                        <Users className="h-3 w-3" /> {folder.ownerEmail}
-                      </span>
-                    </button>
-                  ))}
-                  {topLevel.data?.files.map((file) => {
-                    const previewKind = getPreviewKind(file.name);
-                    return (
-                      <button
-                        key={file.id}
-                        onClick={() => (previewKind ? setPreviewStart(file) : handleDownload(file))}
-                        className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-700/50"
-                      >
-                        <FileThumbnail file={file} size="sm" />
-                        <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100">
-                          {file.name}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1 text-xs text-slate-400 dark:text-slate-500">
-                          <Users className="h-3 w-3" /> {file.ownerEmail}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </>
-              )}
-
-              {insideSharedFolder && (
-                <>
-                  {nested.isLoading && (
-                    <p className="p-6 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</p>
-                  )}
-                  {nested.error && (
-                    <p className="p-6 text-center text-sm text-red-600 dark:text-red-400">
-                      Failed to load — access may have been revoked.
-                    </p>
-                  )}
-                  {nested.data && nested.data.subfolders.length === 0 && nested.data.files.length === 0 && (
-                    <p className="p-10 text-center text-sm text-slate-400 dark:text-slate-500">Empty.</p>
-                  )}
-                  {nested.data?.subfolders.map((folder) => (
-                    <ItemRow
-                      key={folder.id}
-                      kind="folder"
-                      item={folder}
-                      readOnly
-                      onOpen={() => openFolder(folder)}
-                      onRename={() => {}}
-                      onMove={() => {}}
-                      onDelete={() => {}}
-                      onShare={() => {}}
-                    />
-                  ))}
-                  {nested.data?.files.map((file) => {
-                    const previewKind = getPreviewKind(file.name);
-                    return (
-                      <ItemRow
-                        key={file.id}
-                        kind="file"
-                        item={file}
-                        readOnly
-                        onDownload={() => handleDownload(file)}
-                        onPreview={previewKind ? () => setPreviewStart(file) : undefined}
-                        onRename={() => {}}
-                        onMove={() => {}}
-                        onDelete={() => {}}
-                        onShare={() => {}}
-                      />
-                    );
-                  })}
-                </>
-              )}
-            </div>
-    </AppShell>
+        <FileBrowser
+          resetKey={currentId ?? 'root'}
+          readOnly
+          showOwner={!insideSharedFolder}
+          folders={folders}
+          files={files}
+          isLoading={loading}
+          error={failed ? (insideSharedFolder ? 'Failed to load. Access may have been revoked.' : 'Failed to load.') : undefined}
+          empty={
+            <EmptyState icon={Users} title={insideSharedFolder ? 'This folder is empty' : "Nothing's been shared with you yet"}>
+              {!insideSharedFolder && 'When someone shares a folder or file with you, it shows up here.'}
+            </EmptyState>
+          }
+          onOpenFolder={(folder: Folder) => goTo([...path, { id: folder.id, name: folder.name }])}
+          onOpenFile={(file) => (getPreviewKind(file.name) ? setPreviewStart(file) : handleDownload(file))}
+          onDownload={handleDownload}
+        />
+      </AppShell>
 
       {previewStart && (
         <PreviewModal

@@ -1,30 +1,25 @@
 import { useEffect, useState } from 'react';
+import { Folder as FolderIcon } from 'lucide-react';
 import { api } from '../api/client';
-import { getFileIcon } from '../lib/fileIcons';
+import { getFileInfo } from '../lib/fileIcons';
 import { getPreviewKind } from '../lib/mediaType';
+import { useSettings } from '../settings/SettingsContext';
+import { cn } from './ui';
 import type { DriveFile } from '../api/types';
-
-interface FileThumbnailProps {
-  file: DriveFile;
-  /** 'lg' = grid card box, 'sm' = list-row icon slot. */
-  size: 'sm' | 'lg';
-}
 
 /**
  * Renders a real server-generated thumbnail for images/videos once one
- * is ready, falling back to the plain file-type icon otherwise — while
- * it's still loading, for non-image/video files, or if generation ever
- * failed server-side. One request per mount; the backend does the actual
- * caching (GET /files/:id/thumbnail-url only generates once per file,
- * ever — every request after the first just re-presigns the same
- * already-generated object).
+ * is ready, falling back to the file-type icon otherwise (still loading,
+ * not an image/video, generation failed server-side, or thumbnails
+ * turned off in Settings). One request per mount; the backend caches
+ * (GET /files/:id/thumbnail-url only generates once per file, ever).
  */
-export function FileThumbnail({ file, size }: FileThumbnailProps) {
+function useThumbnail(file: DriveFile, enabled: boolean) {
   const [url, setUrl] = useState<string | null>(null);
   const kind = getPreviewKind(file.name);
 
   useEffect(() => {
-    if (!kind || file.status !== 'complete') return;
+    if (!enabled || !kind || file.status !== 'complete') return;
     let cancelled = false;
     api
       .getThumbnailUrl(file.id)
@@ -35,25 +30,61 @@ export function FileThumbnail({ file, size }: FileThumbnailProps) {
     return () => {
       cancelled = true;
     };
-  }, [file.id, file.status, kind]);
+  }, [file.id, file.status, kind, enabled]);
 
-  const { icon: Icon, color } = getFileIcon(file.name);
+  return enabled ? url : null;
+}
 
-  if (size === 'lg') {
+/** 32px rounded tile used in list rows. */
+export function ItemIcon({ file, folder }: { file?: DriveFile; folder?: boolean }) {
+  if (folder || !file) {
     return (
-      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 transition-colors duration-150 dark:bg-slate-700">
-        {url ? (
-          <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" />
-        ) : (
-          <Icon className={`h-8 w-8 ${color}`} />
-        )}
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-subtle text-fg-muted">
+        <FolderIcon className="h-4 w-4" strokeWidth={1.75} fill="currentColor" fillOpacity={0.12} />
       </div>
     );
   }
+  return <FileTile file={file} />;
+}
 
-  return url ? (
-    <img src={url} alt="" loading="lazy" className="h-5 w-5 shrink-0 rounded object-cover" />
-  ) : (
-    <Icon className={`h-5 w-5 shrink-0 ${color}`} />
+function FileTile({ file }: { file: DriveFile }) {
+  const { settings } = useSettings();
+  const url = useThumbnail(file, settings.showThumbnails);
+  const { icon: Icon, color } = getFileInfo(file.name);
+  return (
+    <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-subtle">
+      {url ? (
+        <img src={url} alt="" loading="lazy" className="h-full w-full animate-fade-in object-cover" />
+      ) : (
+        <Icon className={cn('h-4 w-4', color)} strokeWidth={1.75} />
+      )}
+    </div>
+  );
+}
+
+/** Full-bleed preview area at the top of a grid card. */
+export function CardPreview({ file, folder }: { file?: DriveFile; folder?: boolean }) {
+  if (folder || !file) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-subtle text-fg-muted">
+        <FolderIcon className="h-10 w-10" strokeWidth={1.25} fill="currentColor" fillOpacity={0.1} />
+      </div>
+    );
+  }
+  return <CardFilePreview file={file} />;
+}
+
+function CardFilePreview({ file }: { file: DriveFile }) {
+  const { settings } = useSettings();
+  const url = useThumbnail(file, settings.showThumbnails);
+  const { icon: Icon, color, ext } = getFileInfo(file.name);
+  if (url) {
+    return <img src={url} alt="" loading="lazy" className="h-full w-full animate-fade-in object-cover" />;
+  }
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-subtle">
+      <Icon className={cn('h-9 w-9', color)} strokeWidth={1.25} />
+      {ext && <span className="num text-[0.625rem] font-medium uppercase tracking-wider text-fg-subtle">{ext}</span>}
+    </div>
   );
 }

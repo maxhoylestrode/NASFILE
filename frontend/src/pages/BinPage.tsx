@@ -1,19 +1,23 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Folder as FolderIcon, RotateCcw, Trash2 } from 'lucide-react';
+import { RotateCcw, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
-import { AppShell } from '../components/AppShell';
+import { AppShell, PageHeader } from '../components/AppShell';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { formatDate } from '../lib/format';
-import { getFileIcon } from '../lib/fileIcons';
+import { ItemIcon } from '../components/FileThumbnail';
+import { Alert, Button, EmptyState, IconButton, SkeletonRows } from '../components/ui';
+import { formatBytes, formatDate, formatDateTitle, plural } from '../lib/format';
+import { typeLabel } from '../lib/fileIcons';
+import { useSettings } from '../settings/SettingsContext';
 import type { DriveFile, Folder } from '../api/types';
 
-type PermanentDeleteTarget = { kind: 'folder'; item: Folder } | { kind: 'file'; item: DriveFile } | null;
+type BinEntry = { kind: 'folder'; item: Folder } | { kind: 'file'; item: DriveFile };
 
 export function BinPage() {
   const queryClient = useQueryClient();
+  const { settings } = useSettings();
   const [error, setError] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<PermanentDeleteTarget>(null);
+  const [confirmDelete, setConfirmDelete] = useState<BinEntry[] | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['trash'],
@@ -26,129 +30,128 @@ export function BinPage() {
     queryClient.invalidateQueries({ queryKey: ['storage'] });
   };
 
-  const restoreFolder = async (id: string) => {
+  const entries: BinEntry[] = [
+    ...(data?.folders ?? []).map((item): BinEntry => ({ kind: 'folder', item })),
+    ...(data?.files ?? []).map((item): BinEntry => ({ kind: 'file', item })),
+  ].sort((a, b) => (b.item.deletedAt ?? '').localeCompare(a.item.deletedAt ?? ''));
+
+  const restore = async (entry: BinEntry) => {
     setError(null);
     try {
-      await api.restoreFolder(id);
-      invalidate();
+      if (entry.kind === 'folder') await api.restoreFolder(entry.item.id);
+      else await api.restoreFile(entry.item.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Restore failed');
+    } finally {
+      invalidate();
     }
   };
 
-  const restoreFile = async (id: string) => {
-    setError(null);
-    try {
-      await api.restoreFile(id);
-      invalidate();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Restore failed');
-    }
-  };
-
-  const permanentlyDelete = async () => {
-    if (!confirmDelete) return;
-    if (confirmDelete.kind === 'folder') {
-      await api.permanentlyDeleteFolder(confirmDelete.item.id);
-    } else {
-      await api.permanentlyDeleteFile(confirmDelete.item.id);
-    }
+  const permanentlyDelete = async (targets: BinEntry[]) => {
+    const results = await Promise.allSettled(
+      targets.map((t) => (t.kind === 'folder' ? api.permanentlyDeleteFolder(t.item.id) : api.permanentlyDeleteFile(t.item.id))),
+    );
     invalidate();
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.length > 0) throw new Error(`Couldn't delete ${failed.length} of ${targets.length} items.`);
   };
 
-  const isEmpty = data && data.folders.length === 0 && data.files.length === 0;
+  const totalBytes = (data?.files ?? []).reduce((sum, f) => sum + f.sizeBytes, 0);
 
   return (
     <>
-    <AppShell>
-            <div className="mb-4">
-              <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Bin</h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                Items here can be restored, or deleted for good.
-              </p>
-            </div>
+      <AppShell crumbs={[{ label: 'Bin' }]}>
+        <PageHeader
+          title="Bin"
+          description={
+            data ? (
+              <>
+                {plural(entries.length, 'item')}
+                {totalBytes > 0 && <> · {formatBytes(totalBytes)}</>}. Restore anything, or delete it for good.
+              </>
+            ) : (
+              'Loading...'
+            )
+          }
+          actions={
+            entries.length > 0 && (
+              <Button variant="danger-ghost" icon={Trash2} onClick={() => setConfirmDelete(entries)}>
+                Empty Bin
+              </Button>
+            )
+          }
+        />
 
-            {error && (
-              <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
-                {error}
-              </p>
-            )}
+        {error && (
+          <div className="mb-4">
+            <Alert onDismiss={() => setError(null)}>{error}</Alert>
+          </div>
+        )}
 
-            <div className="animate-fade-in rounded-lg border border-slate-200 bg-white transition-colors duration-200 dark:border-slate-700 dark:bg-slate-800">
-              {isLoading && <p className="p-6 text-center text-sm text-slate-400 dark:text-slate-500">Loading…</p>}
-              {isEmpty && (
-                <p className="p-10 text-center text-sm text-slate-400 dark:text-slate-500">The Bin is empty.</p>
-              )}
-              {data?.folders.map((folder) => (
-                <div
-                  key={folder.id}
-                  className="group flex items-center gap-3 rounded-md px-3 py-2 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-700/50"
-                >
-                  <FolderIcon className="h-5 w-5 shrink-0 text-indigo-500 dark:text-indigo-400" />
-                  <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100">{folder.name}</span>
-                  <span className="hidden shrink-0 text-xs text-slate-400 sm:inline dark:text-slate-500">
-                    Deleted {formatDate(folder.deletedAt!)}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      title="Restore"
-                      onClick={() => restoreFolder(folder.id)}
-                      className="rounded p-1.5 text-slate-500 transition-colors duration-150 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-600"
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                    </button>
-                    <button
-                      title="Delete forever"
-                      onClick={() => setConfirmDelete({ kind: 'folder', item: folder })}
-                      className="rounded p-1.5 text-red-500 transition-colors duration-150 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {data?.files.map((file) => {
-                const { icon: Icon, color } = getFileIcon(file.name);
-                return (
-                  <div
-                    key={file.id}
-                    className="group flex items-center gap-3 rounded-md px-3 py-2 transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-700/50"
-                  >
-                    <Icon className={`h-5 w-5 shrink-0 ${color}`} />
-                    <span className="min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100">{file.name}</span>
-                    <span className="hidden shrink-0 text-xs text-slate-400 sm:inline dark:text-slate-500">
-                      Deleted {formatDate(file.deletedAt!)}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        title="Restore"
-                        onClick={() => restoreFile(file.id)}
-                        className="rounded p-1.5 text-slate-500 transition-colors duration-150 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-600"
-                      >
-                        <RotateCcw className="h-4 w-4" />
-                      </button>
-                      <button
-                        title="Delete forever"
-                        onClick={() => setConfirmDelete({ kind: 'file', item: file })}
-                        className="rounded p-1.5 text-red-500 transition-colors duration-150 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+        <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-soft">
+          {isLoading && <SkeletonRows rows={4} />}
+          {data && entries.length === 0 && (
+            <EmptyState icon={Trash2} title="The Bin is empty">
+              Things you move to the Bin show up here until they're deleted for good.
+            </EmptyState>
+          )}
+          {entries.length > 0 && (
+            <div role="table" aria-label="Bin">
+              <div
+                role="row"
+                className="flex h-10 items-center gap-3 border-b border-line bg-subtle/60 px-4 text-[0.6875rem] font-semibold uppercase tracking-[0.06em] text-fg-subtle"
+              >
+                <div className="min-w-0 flex-1">Name</div>
+                <div className="hidden w-36 lg:block">Type</div>
+                <div className="hidden w-24 sm:block">Size</div>
+                <div className="hidden w-32 md:block">Deleted</div>
+                <div className="w-[4.5rem]" />
+              </div>
+              <div className="divide-y divide-line">
+                {entries.map((entry) => (
+                  <div key={`${entry.kind}:${entry.item.id}`} role="row" className="group flex h-[var(--row-h)] items-center gap-3 px-4 transition-colors hover:bg-hover/70">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <ItemIcon file={entry.kind === 'file' ? entry.item : undefined} folder={entry.kind === 'folder'} />
+                      <div className="min-w-0 leading-tight">
+                        <div className="truncate text-sm font-medium text-fg">{entry.item.name}</div>
+                        <div className="mt-0.5 truncate text-xs text-fg-subtle">
+                          {entry.kind === 'folder' ? 'Folder and its contents' : typeLabel(entry.item.name)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="hidden w-36 truncate text-[0.8125rem] text-fg-muted lg:block">
+                      {entry.kind === 'folder' ? 'Folder' : typeLabel(entry.item.name)}
+                    </div>
+                    <div className="num hidden w-24 text-[0.8125rem] text-fg-muted sm:block">
+                      {entry.kind === 'file' ? formatBytes(entry.item.sizeBytes) : '–'}
+                    </div>
+                    <div className="num hidden w-32 text-[0.8125rem] text-fg-muted md:block" title={formatDateTitle(entry.item.deletedAt!)}>
+                      {formatDate(entry.item.deletedAt!, settings.dateFormat)}
+                    </div>
+                    <div className="flex w-[4.5rem] justify-end gap-0.5">
+                      <IconButton icon={RotateCcw} label="Restore" size="sm" onClick={() => restore(entry)} />
+                      <IconButton icon={Trash2} label="Delete forever" size="sm" tone="danger" onClick={() => setConfirmDelete([entry])} />
                     </div>
                   </div>
-                );
-              })}
+                ))}
+              </div>
             </div>
-    </AppShell>
+          )}
+        </div>
+      </AppShell>
 
       {confirmDelete && (
         <ConfirmDialog
-          title="Delete forever"
-          message={`Permanently delete "${confirmDelete.item.name}"? This cannot be undone.`}
+          title={confirmDelete.length === 1 ? 'Delete forever' : 'Empty Bin'}
+          message={
+            confirmDelete.length === 1
+              ? `Permanently delete "${confirmDelete[0].item.name}"? This cannot be undone.`
+              : `Permanently delete all ${confirmDelete.length} items in the Bin? This cannot be undone.`
+          }
           confirmLabel="Delete forever"
           danger
           onClose={() => setConfirmDelete(null)}
-          onConfirm={permanentlyDelete}
+          onConfirm={() => permanentlyDelete(confirmDelete)}
         />
       )}
     </>
