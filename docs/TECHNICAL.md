@@ -747,6 +747,17 @@ browser doesn't compute one) but **required** when replacing contents
 "a file's hash only changes when its contents do": a version bump on a
 file with no hash is therefore always a rename/move, never an edit.
 
+**Desktop app downloads.** `GET /desktop/release` (signed in) returns the
+newest non-draft `racknas-v*` GitHub release of `RACKNAS_RELEASES_REPO`
+(default: this repo; empty disables), with installers grouped by
+platform, best first: `.exe` then `.msi`, `.dmg`, then `.AppImage`, `.deb`,
+`.rpm`. The server fetches it (cached 1 hour, 5 minutes after a failure,
+keeping the last good answer), so visitors don't hit GitHub's rate limit
+and nothing reaches GitHub until someone clicks Download. The web app's
+**Computers** sidebar item is always shown: it opens the Computers folder
+once one exists (with an **Add a computer** button), otherwise
+`/computers`, which detects the visitor's OS and offers that installer.
+
 ### Two-way sync (RackNAS, phase 3)
 
 All of this is client-side, in `desktop/engine/src/twoway.rs`; the server

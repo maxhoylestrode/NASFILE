@@ -232,3 +232,19 @@ export interface DeviceLinkInfo {
   platform: string;
   expiresAt: string;
 }
+
+// RackNAS desktop app downloads (GET /desktop/release)
+export type DesktopPlatform = 'windows' | 'macos' | 'linux';
+export interface DesktopInstaller {
+  name: string;
+  url: string;
+  sizeBytes: number;
+  label: string;
+}
+export interface DesktopRelease {
+  available: boolean;
+  version: string | null;
+  releaseUrl: string | null;
+  installers: Record<DesktopPlatform, DesktopInstaller[]>;
+  docsUrl: string | null;
+}

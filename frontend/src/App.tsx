@@ -8,6 +8,7 @@ import { AdminInvitesPage } from './pages/AdminInvitesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SharePage } from './pages/SharePage';
 import { LinkDevicePage } from './pages/LinkDevicePage';
+import { ComputersPage } from './pages/ComputersPage';
 import { RequireAuth, RequireAdmin } from './components/RequireAuth';
 
 export default function App() {
@@ -30,6 +31,14 @@ export default function App() {
         element={
           <RequireAuth>
             <DrivePage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/computers"
+        element={
+          <RequireAuth>
+            <ComputersPage />
           </RequireAuth>
         }
       />

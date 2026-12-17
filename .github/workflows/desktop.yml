@@ -1,19 +1,29 @@
 # RackNAS desktop app: test the engine, then build installers for
-# Windows, macOS and Linux. On a pull request the installers are attached
-# to the run (Actions tab > this run > Artifacts) so they can be tried
-# before merging. Pushing a tag like `racknas-v0.1.0` publishes them as a
-# draft GitHub Release.
+# Windows, macOS and Linux.
+#
+# - Pull requests: the installers are attached to the run (Actions tab >
+#   this run > Artifacts) so they can be tried before merging.
+# - Publishing: run this workflow by hand (Actions > RackNAS desktop >
+#   Run workflow, tick "publish"), or publish a GitHub release whose tag
+#   starts with `racknas-v`. Either way the installers are attached to a
+#   public release, which is where the web app's "Download RackNAS"
+#   buttons get them from (see RACKNAS_RELEASES_REPO).
 name: RackNAS desktop
 
 on:
   pull_request:
     paths: ['desktop/**', '.github/workflows/desktop.yml']
-  push:
-    tags: ['racknas-v*']
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a release (tag racknas-v<version in tauri.conf.json>)'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write # creating the draft release on tags
+  contents: write # creating releases and attaching installers
 
 concurrency:
   group: desktop-${{ github.ref }}
@@ -39,8 +49,38 @@ jobs:
         working-directory: desktop
         run: cargo clippy -p racknas-engine -p racknas-cli -- -D warnings
 
-  installers:
+  # Which release (if any) the installers go to. One job creates it, so
+  # the three platform builds don't race to create the same release.
+  release:
     needs: engine-tests
+    runs-on: ubuntu-22.04
+    outputs:
+      id: ${{ steps.pick.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            case "${{ github.event.release.tag_name }}" in
+              racknas-v*) echo "id=${{ github.event.release.id }}" >> "$GITHUB_OUTPUT" ;;
+              *) echo "Not a RackNAS release; building without publishing." ;;
+            esac
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish }}" = "true" ]; then
+            version=$(jq -r .version desktop/app/src-tauri/tauri.conf.json)
+            tag="racknas-v$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::error::Release $tag already exists. Bump the version in desktop/app/src-tauri/tauri.conf.json (and desktop/Cargo.toml) first."
+              exit 1
+            fi
+            gh release create "$tag" --target "${{ github.sha }}" --title "RackNAS $version" \
+              --notes "Installers for Windows, macOS and Linux. They aren't code-signed yet: see desktop/README.md for the one-time first-run step."
+            echo "id=$(gh release view "$tag" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
+          fi
+
+  installers:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
@@ -73,14 +113,14 @@ jobs:
         run: npm ci
       - name: Build installers
         uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # uploading to the release
         with:
           projectPath: desktop/app
           args: ${{ matrix.args }}
           # Only tag pushes publish a (draft) release; PRs just build.
-          tagName: ${{ startsWith(github.ref, 'refs/tags/racknas-v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/racknas-v') && format('RackNAS {0}', github.ref_name) || '' }}
-          releaseBody: 'Installers for Windows, macOS and Linux. See the README for first-run notes.'
-          releaseDraft: true
+          # Empty on pull requests: build only, publish nothing.
+          releaseId: ${{ needs.release.outputs.id }}
       - name: Attach installers to this run
         uses: actions/upload-artifact@v4
         with:
