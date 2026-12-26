@@ -95,7 +95,10 @@ cd /opt/drive-clone && sudo bash scripts/provision-server.sh
 ```
 
 It installs everything Silo needs: Node.js, PostgreSQL (the database),
-MinIO (the file storage) and ffmpeg (video thumbnails). It also creates a
+MinIO (the file storage) and ffmpeg (video thumbnails). MinIO no longer
+offers ready-made downloads, so the script builds it from MinIO's public
+source code: this adds a few minutes to the install and needs about 2 GB
+of free memory and 3 GB of free disk while it runs. It also creates a
 dedicated `drive-clone` user to run Silo under, and generates all the
 passwords and secret keys for you. Along the way it asks:
 

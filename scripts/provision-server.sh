@@ -37,7 +37,7 @@ apt-get update -qq
 # NodeSource's setup script and the MinIO download both need it, so make
 # sure it (and a couple of other things those two commonly assume) exist
 # before anything tries to use them.
-apt-get install -y -qq curl ca-certificates gnupg lsb-release
+apt-get install -y -qq curl ca-certificates gnupg lsb-release unzip
 
 # ffmpeg: video thumbnails (images work without it, videos just show a
 # plain icon). Cheap to install up front instead of a silent gap later.
@@ -103,17 +103,16 @@ fi
 if [ -x /usr/local/bin/minio ]; then
   ok "MinIO binary already installed"
 else
-  # MinIO publishes separate binaries per CPU architecture: amd64 for
-  # ordinary PCs/servers, arm64 for 64-bit ARM (Raspberry Pi 4/5 on a
-  # 64-bit OS, many small NAS boxes).
+  # MinIO no longer publishes ready-made downloads for the free version,
+  # so build it from its public source (scripts/install-minio.sh: pinned
+  # MinIO version, official Go toolchain with a pinned checksum). Takes a
+  # few minutes and ~2 GB RAM; amd64 and arm64 are both supported.
   case "$(dpkg --print-architecture)" in
-    amd64) MINIO_ARCH=amd64 ;;
-    arm64) MINIO_ARCH=arm64 ;;
+    amd64 | arm64) ;;
     *) die "Unsupported CPU architecture '$(dpkg --print-architecture)'. Needs a 64-bit OS on x86_64 (amd64) or ARM (arm64)." ;;
   esac
-  bold "Downloading MinIO server (linux-${MINIO_ARCH})..."
-  curl -fsSL -o /usr/local/bin/minio "https://dl.min.io/server/minio/release/linux-${MINIO_ARCH}/minio"
-  chmod +x /usr/local/bin/minio
+  bold "Building MinIO from source (a few minutes)..."
+  bash scripts/install-minio.sh /usr/local/bin/minio || die "Couldn't build MinIO; see the messages above."
   ok "MinIO binary installed"
 fi
 

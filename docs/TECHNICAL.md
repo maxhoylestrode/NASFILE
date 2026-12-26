@@ -774,6 +774,15 @@ Two GitHub Actions workflows:
 - `.github/workflows/desktop.yml` (RackNAS; runs when `desktop/` changes):
   engine tests, clippy, installers, and publishing releases.
 
+**MinIO** no longer publishes binaries or Docker images for the free
+version (`dl.min.io` answers 410 Gone). `scripts/install-minio.sh` builds
+it from source: it downloads Go from Go's module proxy (version and
+SHA-256 pinned per CPU type), runs `go install
+github.com/minio/minio@<pinned commit>` with CGO off, installs the binary
+and deletes the toolchain and caches. `provision-server.sh` calls it on a
+fresh install; it can also be run by hand to replace an existing
+`/usr/local/bin/minio`. CI builds the same pinned commit.
+
 `build:all` and `deploy.sh` install with `--include=dev`: without it, a
 shell with `NODE_ENV=production` makes npm skip TypeScript and Vite and
 the build fails.
