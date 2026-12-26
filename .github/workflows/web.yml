@@ -104,13 +104,18 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
+      # Same download as scripts/provision-server.sh, so this also catches
+      # the day MinIO stops serving it. (Their Docker Hub image is gone.)
       - name: Start MinIO
         run: |
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER="$MINIO_ACCESS_KEY" -e MINIO_ROOT_PASSWORD="$MINIO_SECRET_KEY" \
-            minio/minio server /data
+          curl -fsSL -o "$RUNNER_TEMP/minio" https://dl.min.io/server/minio/release/linux-amd64/minio
+          chmod +x "$RUNNER_TEMP/minio"
+          "$RUNNER_TEMP/minio" --version
+          mkdir -p "$RUNNER_TEMP/minio-data"
+          MINIO_ROOT_USER="$MINIO_ACCESS_KEY" MINIO_ROOT_PASSWORD="$MINIO_SECRET_KEY" \
+            nohup "$RUNNER_TEMP/minio" server "$RUNNER_TEMP/minio-data" --address :9000 > minio.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:9000/minio/health/live && exit 0; sleep 1; done
-          docker logs minio; exit 1
+          cat minio.log; exit 1
       - name: Build everything
         run: npm run build:all
       - name: Apply migrations (from an empty database)
@@ -128,6 +133,8 @@ jobs:
           cat server.log; exit 1
       - name: Smoke test
         run: node scripts/smoke-test.mjs http://localhost:3000 ci@example.com 'ci-admin-password-123'
-      - name: Server log
+      - name: Server and MinIO logs
         if: always()
-        run: cat server.log || true
+        run: |
+          echo '--- server.log'; cat server.log || true
+          echo '--- minio.log'; tail -50 minio.log || true
