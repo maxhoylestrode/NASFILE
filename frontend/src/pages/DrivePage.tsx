@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChevronDown, FolderPlus, FolderUp, Plus, Upload, UploadCloud, HardDrive, FolderX, Undo2, X } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { downloadZip, saveAsFolder, selectionOf } from '../lib/downloads';
 import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
 import { AppShell, PageHeader } from '../components/AppShell';
@@ -408,6 +409,14 @@ export function DrivePage() {
           onOpenFolder={(folder) => goTo(folder.id, [...path, { id: folder.id, name: folder.name }])}
           onOpenFile={(file) => (getPreviewKind(file.name) ? setPreviewStart(file) : handleDownload(file))}
           onDownload={handleDownload}
+          onDownloadZip={(entries) => {
+            setActionError(null);
+            downloadZip(selectionOf(entries).sel).catch((err) => setActionError(err instanceof ApiError ? err.message : 'Download failed'));
+          }}
+          onSaveAsFolder={(entries) => {
+            const { sel, label } = selectionOf(entries);
+            void saveAsFolder(sel, label);
+          }}
           onShare={(entry) => setModal({ type: 'share', entry })}
           onRename={(entry) => setModal({ type: 'rename', entry })}
           onMove={(entries) => setModal({ type: 'move', entries })}

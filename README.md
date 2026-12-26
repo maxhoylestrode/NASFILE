@@ -13,6 +13,9 @@ else's cloud.
   dropped connection), drag and drop files *and whole folders* from your
   computer, drag items onto folders to move them, multi-select, search,
   filters, list and grid views.
+- **Download whole folders**: right-click a folder (or select several
+  things) and download it as a `.zip`, or as a normal folder straight onto
+  your computer in Chrome and Edge. Works for folders shared with you too.
 - **Previews**: photos and videos open in a built-in viewer, with
   thumbnails generated on the server.
 - **Sharing**

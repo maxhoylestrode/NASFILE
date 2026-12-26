@@ -9,6 +9,8 @@ import {
   ArrowUpDown,
   MoreHorizontal,
   Download,
+  FileArchive,
+  FolderDown,
   Share2,
   Pencil,
   Palette,
@@ -98,6 +100,9 @@ export interface FileBrowserProps {
   onOpenFolder: (folder: Folder) => void;
   onOpenFile: (file: DriveFile) => void;
   onDownload: (file: DriveFile) => void;
+  /** Folders, or several items: as one .zip / into a folder the user picks. */
+  onDownloadZip?: (entries: Entry[]) => void;
+  onSaveAsFolder?: (entries: Entry[]) => void;
   onShare?: (entry: Entry) => void;
   onRename?: (entry: Entry) => void;
   onMove?: (entries: Entry[]) => void;
@@ -263,8 +268,14 @@ export function FileBrowser(props: FileBrowserProps) {
 
   const menuItems = (entries: Entry[]): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [];
+    const downloadItems = (list: Entry[]) => {
+      if (props.onDownloadZip) items.push({ label: 'Download as .zip', icon: FileArchive, onClick: () => props.onDownloadZip!(list) });
+      if (props.onSaveAsFolder) items.push({ label: 'Download as folder', icon: FolderDown, onClick: () => props.onSaveAsFolder!(list) });
+    };
     if (entries.length > 1) {
-      if (props.onMove) items.push({ label: `Move ${entries.length} items`, icon: FolderInput, onClick: () => props.onMove!(entries) });
+      if (!entries.some((e) => e.kind === 'file' && e.item.status !== 'complete')) downloadItems(entries);
+      if (props.onMove)
+        items.push({ label: `Move ${entries.length} items`, icon: FolderInput, separatorBefore: items.length > 0, onClick: () => props.onMove!(entries) });
       if (props.onDelete)
         items.push({ label: `Move ${entries.length} to Bin`, icon: Trash2, danger: true, separatorBefore: true, onClick: () => props.onDelete!(entries) });
       return items;
@@ -273,6 +284,7 @@ export function FileBrowser(props: FileBrowserProps) {
     const manageable = !readOnly && !(entry.kind === 'folder' && (entry.item.isRoot || entry.item.system === 'computers'));
     if (entry.kind === 'folder') {
       items.push({ label: 'Open', icon: FolderOpen, onClick: () => props.onOpenFolder(entry.item) });
+      downloadItems([entry]);
     } else if (entry.item.status === 'complete') {
       if (getPreviewKind(entry.item.name)) items.push({ label: 'Preview', icon: Eye, onClick: () => props.onOpenFile(entry.item) });
       items.push({ label: 'Download', icon: Download, onClick: () => props.onDownload(entry.item) });
@@ -567,6 +579,18 @@ export function FileBrowser(props: FileBrowserProps) {
         <div className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4">
           <div className="shadow-pop pointer-events-auto flex animate-slide-up items-center gap-1 rounded-xl bg-raised p-1.5 pl-3.5">
             <span className="num mr-2 text-[0.8125rem] font-medium text-fg">{selectedEntries.length} selected</span>
+            {props.onDownloadZip && !selectedEntries.some((e) => e.kind === 'file' && e.item.status !== 'complete') && (
+              <>
+                <Button size="sm" variant="ghost" icon={FileArchive} onClick={() => props.onDownloadZip!(selectedEntries)}>
+                  Download .zip
+                </Button>
+                {props.onSaveAsFolder && (
+                  <Button size="sm" variant="ghost" icon={FolderDown} onClick={() => props.onSaveAsFolder!(selectedEntries)}>
+                    As folder
+                  </Button>
+                )}
+              </>
+            )}
             {props.onMove && (
               <Button size="sm" variant="ghost" icon={FolderInput} onClick={() => props.onMove!(selectedEntries)}>
                 Move
