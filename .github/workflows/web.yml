@@ -95,8 +95,6 @@ jobs:
       PUBLIC_APP_URL: http://localhost:3000
       UPLOAD_PART_SIZE_BYTES: '5242880'
       RACKNAS_RELEASES_REPO: ''
-      # MinIO's source at 2026-02-12 (the latest; see "Build MinIO from source").
-      MINIO_SOURCE_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -106,22 +104,18 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
-      # MinIO no longer publishes binaries or Docker images (dl.min.io
-      # answers 410 Gone, the Docker Hub image is gone), so build the
-      # server from its public source, pinned, and cache the binary.
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
-          cache: false
+      # MinIO no longer publishes binaries or Docker images, so build it
+      # with the same script a fresh NAS install uses (proving it still
+      # works), and cache the result until that script changes.
       - name: Cache MinIO build
         id: minio-cache
         uses: actions/cache@v4
         with:
           path: ~/minio-bin
-          key: minio-${{ env.MINIO_SOURCE_VERSION }}-linux-amd64
-      - name: Build MinIO from source
+          key: minio-${{ hashFiles('scripts/install-minio.sh') }}-linux-amd64
+      - name: Build MinIO with scripts/install-minio.sh
         if: steps.minio-cache.outputs.cache-hit != 'true'
-        run: GOBIN="$HOME/minio-bin" go install "github.com/minio/minio@$MINIO_SOURCE_VERSION"
+        run: bash scripts/install-minio.sh "$HOME/minio-bin/minio"
       - name: Start MinIO
         run: |
           "$HOME/minio-bin/minio" --version

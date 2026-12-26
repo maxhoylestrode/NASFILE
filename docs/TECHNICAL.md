@@ -766,7 +766,7 @@ Two GitHub Actions workflows:
   `db/`, `scripts/`, `frontend/` or the package files change):
   - **checks**: `npm ci`, server typecheck, web app lint (`oxlint`) and
     build (`tsc -b && vite build`);
-  - **smoke**: Postgres 16 and real MinIO (built from its public source at a pinned commit, since MinIO no longer publishes binaries or images; the build is cached), then
+  - **smoke**: Postgres 16 and real MinIO, built by `scripts/install-minio.sh` exactly as a fresh install does (cached until the script changes), then
     `npm run build:all` with `NODE_ENV=production`, every migration on an
     empty database, a second `migrate` that must apply nothing, an admin,
     the production server, and `scripts/smoke-test.mjs` (sign in, presigned
@@ -781,7 +781,7 @@ SHA-256 pinned per CPU type), runs `go install
 github.com/minio/minio@<pinned commit>` with CGO off, installs the binary
 and deletes the toolchain and caches. `provision-server.sh` calls it on a
 fresh install; it can also be run by hand to replace an existing
-`/usr/local/bin/minio`. CI builds the same pinned commit.
+`/usr/local/bin/minio`. CI builds MinIO with this script too.
 
 `build:all` and `deploy.sh` install with `--include=dev`: without it, a
 shell with `NODE_ENV=production` makes npm skip TypeScript and Vite and
