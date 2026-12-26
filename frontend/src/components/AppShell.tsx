@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useSettings } from '../settings/SettingsContext';
 import { Sidebar } from './Sidebar';
 import { UploadPanel } from './UploadPanel';
+import { DownloadPanel } from './DownloadPanel';
 import { ThemeToggle } from './ThemeToggle';
 import { cn, IconButton, Pill } from './ui';
 import { isItemDrag, useDropTarget } from '../lib/dragItems';
@@ -136,6 +137,7 @@ export function AppShell({ children, crumbs = [], actions, onDropItems }: AppShe
       </div>
 
       <UploadPanel />
+      <DownloadPanel />
     </div>
   );
 }

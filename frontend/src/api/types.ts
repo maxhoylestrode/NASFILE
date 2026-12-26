@@ -248,3 +248,15 @@ export interface DesktopRelease {
   installers: Record<DesktopPlatform, DesktopInstaller[]>;
   docsUrl: string | null;
 }
+
+// Downloading folders / several items (POST /downloads/zip, /downloads/manifest)
+export interface DownloadSelection {
+  folderIds: string[];
+  fileIds: string[];
+}
+export interface DownloadManifest {
+  /** Folders to create, relative to the destination, e.g. "Photos/", "Photos/2024/". */
+  dirs: string[];
+  files: { path: string; fileId: string; sizeBytes: number }[];
+  totalBytes: number;
+}

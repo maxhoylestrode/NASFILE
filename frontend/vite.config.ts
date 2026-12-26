@@ -22,6 +22,7 @@ export default defineConfig({
       '/devices': 'http://localhost:3000',
       '/sync': 'http://localhost:3000',
       '/desktop': 'http://localhost:3000',
+      '/downloads': 'http://localhost:3000',
       '/public': 'http://localhost:3000',
       '/manifest.webmanifest': 'http://localhost:3000',
       '/app-icon.png': 'http://localhost:3000',

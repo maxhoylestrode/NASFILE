@@ -1,12 +1,10 @@
-import { Router, type Response } from 'express';
-import archiver from 'archiver';
+import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db';
-import { logger } from '../logger';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { validate } from '../middleware/validate';
 import { NotFoundError } from '../middleware/errors';
-import { getObjectStream, presignDownload } from '../storage';
+import { presignDownload } from '../storage';
 import {
   isSameOrAncestor,
   serializeFile,
@@ -14,6 +12,7 @@ import {
   type FileRow,
   type FolderRow,
 } from '../lib/dbHelpers';
+import { streamZip } from '../lib/zipStream';
 import { bumpDownloadCount, ownerBrand, resolveLink, type LinkRow } from '../lib/shareLinks';
 
 // No requireAuth on this router: that's the entire point. Anyone with a
@@ -65,12 +64,6 @@ function publicFile(f: FileRow) {
 function publicFolder(f: FolderRow) {
   const { id, name, updatedAt, icon, color } = serializeFolder(f);
   return { id, name, updatedAt, icon, color };
-}
-
-/** attachment header that survives non-ASCII names (RFC 6266 / 5987). */
-function contentDisposition(name: string) {
-  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, "'");
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
 publicRouter.get(
@@ -216,59 +209,11 @@ publicRouter.get(
     );
 
     await bumpDownloadCount(pool, link.id);
-    await streamZip(res, folder.name, entries, () => req.destroyed);
+    await streamZip(
+      res,
+      `${folder.name}.zip`,
+      entries.map((e) => ({ zipPath: `${folder.name}/${e.path}${e.name}`, storageKey: e.storage_key, updatedAt: e.updated_at })),
+      () => req.destroyed,
+    );
   }),
 );
-
-/**
- * Streams a zip straight from MinIO to the client: nothing is buffered
- * on disk or held in memory beyond one object's in-flight chunk. Entries
- * are stored, not deflated (modpacks, photos and video are already
- * compressed; deflating them just burns NAS CPU for ~0% gain), and
- * appended one at a time so a 500-file folder doesn't open 500 MinIO
- * connections at once. ZIP64 kicks in automatically past 4 GB.
- */
-async function streamZip(
-  res: Response,
-  rootName: string,
-  entries: { name: string; storage_key: string; updated_at: Date; path: string }[],
-  clientGone: () => boolean,
-) {
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', contentDisposition(`${rootName}.zip`));
-  res.setHeader('Cache-Control', 'no-store');
-
-  const archive = archiver('zip', { store: true });
-  let failed = false;
-  archive.on('warning', (err) => logger.warn({ err }, 'zip warning'));
-  archive.on('error', (err) => {
-    failed = true;
-    logger.error({ err }, 'zip stream failed');
-    res.destroy(err);
-  });
-  res.on('close', () => {
-    if (!res.writableFinished) archive.abort();
-  });
-  archive.pipe(res);
-
-  for (const entry of entries) {
-    if (failed || clientGone()) return;
-    const body = await getObjectStream(entry.storage_key);
-    const consumed = new Promise<void>((resolve) => {
-      const done = () => {
-        // Client went away mid-file: don't leave the MinIO stream open.
-        if (!res.writableFinished && res.destroyed) body.destroy();
-        archive.off('entry', done);
-        archive.off('error', done);
-        res.off('close', done);
-        resolve();
-      };
-      archive.on('entry', done);
-      archive.on('error', done);
-      res.on('close', done);
-    });
-    archive.append(body, { name: `${rootName}/${entry.path}${entry.name}`, date: entry.updated_at });
-    await consumed;
-  }
-  if (!failed && !clientGone()) await archive.finalize();
-}

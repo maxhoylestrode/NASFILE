@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { api, ApiError } from '../api/client';
+import { downloadZip, saveAsFolder, selectionOf } from '../lib/downloads';
 import { AppShell, PageHeader } from '../components/AppShell';
 import { OfflineNotice } from '../components/OfflineNotice';
 import { FileBrowser } from '../components/FileBrowser';
@@ -121,6 +122,14 @@ export function SharedWithMePage() {
           onOpenFolder={(folder: Folder) => goTo([...path, { id: folder.id, name: folder.name }])}
           onOpenFile={(file) => (getPreviewKind(file.name) ? setPreviewStart(file) : handleDownload(file))}
           onDownload={handleDownload}
+          onDownloadZip={(entries) => {
+            setActionError(null);
+            downloadZip(selectionOf(entries).sel).catch((err) => setActionError(err instanceof ApiError ? err.message : 'Download failed'));
+          }}
+          onSaveAsFolder={(entries) => {
+            const { sel, label } = selectionOf(entries);
+            void saveAsFolder(sel, label);
+          }}
         />
       </AppShell>
 

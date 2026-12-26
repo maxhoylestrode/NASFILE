@@ -21,6 +21,8 @@ import type {
   SharedWithMeResponse,
   PreferencesResponse,
   DesktopRelease,
+  DownloadSelection,
+  DownloadManifest,
 } from './types';
 import { clearSession, getAccessToken, getRefreshToken, saveAccessToken } from './tokenStore';
 
@@ -168,6 +170,9 @@ export const api = {
     request<DriveFile>(`/files/uploads/${fileId}/complete`, { method: 'POST', body: { parts } }),
 
   getDownloadUrl: (fileId: string) => request<DownloadUrlResponse>(`/files/${fileId}/download`),
+  createZipDownload: (sel: DownloadSelection) =>
+    request<{ url: string; fileName: string }>('/downloads/zip', { method: 'POST', body: sel }),
+  getDownloadManifest: (sel: DownloadSelection) => request<DownloadManifest>('/downloads/manifest', { method: 'POST', body: sel }),
   getThumbnailUrl: (fileId: string) => request<ThumbnailUrlResponse>(`/files/${fileId}/thumbnail-url`),
 
   getStorageUsage: () => request<StorageUsage>('/files/storage'),

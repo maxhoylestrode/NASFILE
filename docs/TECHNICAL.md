@@ -758,6 +758,34 @@ and nothing reaches GitHub until someone clicks Download. The web app's
 once one exists (with an **Add a computer** button), otherwise
 `/computers`, which detects the visitor's OS and offers that installer.
 
+### Downloading folders
+
+Signed-in downloads of folders, or any mix of files and folders, in
+`src/routes/downloads.ts`:
+
+- `POST /downloads/zip {folderIds, fileIds}` checks access (owner or a
+  share, like single downloads) and returns `{url}`:
+  `/downloads/zip/<ticket>`, a random one-off credential valid 10 minutes,
+  kept in memory (a restart just means clicking Download again). The two
+  steps exist because the browser must *navigate* to the zip to stream it
+  to disk at any size, and a navigation can't carry the bearer token.
+  Access is checked again when the ticket is used.
+- The zip is streamed from MinIO by `src/lib/zipStream.ts` (shared with
+  public share-link zips): stored not deflated, one object at a time,
+  ZIP64 past 4 GB, with folder entries so empty folders survive. One
+  folder gives `Folder.zip` with that folder inside; several items give
+  `<parent folder>.zip` (or `Download.zip` from My Drive) with them at the
+  top.
+- `POST /downloads/manifest {folderIds, fileIds}` lists the folders and
+  files (relative paths, ids, sizes) for **Download as folder**: the
+  browser asks for a destination with `showDirectoryPicker()` (Chrome,
+  Edge; Brave only with `brave://flags` File System Access API; not
+  Firefox or Safari), creates the folders, then fetches each file through
+  `GET /files/:id/download`, three at a time, piping it to disk. A
+  top-level name that already exists there becomes "Name (2)". Browsers
+  without the API get an explanation and the zip instead
+  (`frontend/src/lib/downloads.ts`, `components/DownloadPanel.tsx`).
+
 ### Two-way sync (RackNAS, phase 3)
 
 All of this is client-side, in `desktop/engine/src/twoway.rs`; the server

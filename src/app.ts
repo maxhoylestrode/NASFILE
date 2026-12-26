@@ -13,6 +13,7 @@ import { meRouter } from './routes/me';
 import { devicesRouter } from './routes/devices';
 import { syncRouter } from './routes/sync';
 import { desktopRouter } from './routes/desktop';
+import { downloadsRouter } from './routes/downloads';
 import { sharePreviewTags } from './lib/sharePreview';
 import { iconPng, instanceBrand, manifest, normaliseIconParams } from './lib/appBranding';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler';
@@ -70,6 +71,7 @@ export function createApp() {
   app.use('/devices', devicesRouter);
   app.use('/sync', syncRouter);
   app.use('/desktop', desktopRouter);
+  app.use('/downloads', downloadsRouter);
   // Deliberately unauthenticated — see routes/public.ts.
   app.use('/public', publicRouter);
 
