@@ -766,7 +766,7 @@ Two GitHub Actions workflows:
   `db/`, `scripts/`, `frontend/` or the package files change):
   - **checks**: `npm ci`, server typecheck, web app lint (`oxlint`) and
     build (`tsc -b && vite build`);
-  - **smoke**: Postgres 16 and real MinIO (the official binary, as `provision-server.sh` installs it), then
+  - **smoke**: Postgres 16 and real MinIO (built from its public source at a pinned commit, since MinIO no longer publishes binaries or images; the build is cached), then
     `npm run build:all` with `NODE_ENV=production`, every migration on an
     empty database, a second `migrate` that must apply nothing, an admin,
     the production server, and `scripts/smoke-test.mjs` (sign in, presigned

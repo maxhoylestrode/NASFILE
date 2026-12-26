@@ -95,6 +95,8 @@ jobs:
       PUBLIC_APP_URL: http://localhost:3000
       UPLOAD_PART_SIZE_BYTES: '5242880'
       RACKNAS_RELEASES_REPO: ''
+      # MinIO's source at 2026-02-12 (the latest; see "Build MinIO from source").
+      MINIO_SOURCE_VERSION: v0.0.0-20260212201848-7aac2a2c5b7c
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -104,16 +106,28 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
-      # Same download as scripts/provision-server.sh, so this also catches
-      # the day MinIO stops serving it. (Their Docker Hub image is gone.)
+      # MinIO no longer publishes binaries or Docker images (dl.min.io
+      # answers 410 Gone, the Docker Hub image is gone), so build the
+      # server from its public source, pinned, and cache the binary.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Cache MinIO build
+        id: minio-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/minio-bin
+          key: minio-${{ env.MINIO_SOURCE_VERSION }}-linux-amd64
+      - name: Build MinIO from source
+        if: steps.minio-cache.outputs.cache-hit != 'true'
+        run: GOBIN="$HOME/minio-bin" go install "github.com/minio/minio@$MINIO_SOURCE_VERSION"
       - name: Start MinIO
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/minio" https://dl.min.io/server/minio/release/linux-amd64/minio
-          chmod +x "$RUNNER_TEMP/minio"
-          "$RUNNER_TEMP/minio" --version
+          "$HOME/minio-bin/minio" --version
           mkdir -p "$RUNNER_TEMP/minio-data"
           MINIO_ROOT_USER="$MINIO_ACCESS_KEY" MINIO_ROOT_PASSWORD="$MINIO_SECRET_KEY" \
-            nohup "$RUNNER_TEMP/minio" server "$RUNNER_TEMP/minio-data" --address :9000 > minio.log 2>&1 &
+            nohup "$HOME/minio-bin/minio" server "$RUNNER_TEMP/minio-data" --address :9000 > minio.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:9000/minio/health/live && exit 0; sleep 1; done
           cat minio.log; exit 1
       - name: Build everything
