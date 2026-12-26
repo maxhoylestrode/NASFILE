@@ -170,6 +170,14 @@ sudo -u drive-clone -H bash -c "cd /opt/drive-clone && npm run build:all && npm 
 sudo systemctl restart drive-clone
 ```
 
+To check everything works after an update (sign in, upload, download,
+zip), run the smoke test with an account it can use. It makes a folder
+called `smoke-...` and moves it to the Bin when it's done:
+
+```bash
+node /opt/drive-clone/scripts/smoke-test.mjs https://drive.example.com you@example.com 'your-password'
+```
+
 Updates are written never to delete your data: database changes add new things rather than removing existing ones.
 
 ## Recommended: nightly clean-up

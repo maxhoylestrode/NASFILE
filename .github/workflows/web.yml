@@ -1,0 +1,133 @@
+# Server + web app: typecheck, lint and build both, then boot the real
+# server against Postgres and MinIO (the same stack as a NAS install),
+# apply every migration and run scripts/smoke-test.mjs: sign in, upload
+# through presigned URLs, download, zip a folder, serve the web app.
+name: Server and web app
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'db/**'
+      - 'scripts/**'
+      - 'frontend/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/web.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'db/**'
+      - 'scripts/**'
+      - 'frontend/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # what provision-server.sh installs
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Install server dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck server
+        run: npm run typecheck
+      - name: Install web app dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Lint web app
+        working-directory: frontend
+        run: npm run lint
+      - name: Build web app (typecheck + bundle)
+        working-directory: frontend
+        run: npm run build
+
+  smoke:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: drive
+          POSTGRES_PASSWORD: drive-ci-password
+          POSTGRES_DB: drive
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U drive"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway values for this run only; nothing here is a real secret.
+      NODE_ENV: production
+      PORT: '3000'
+      DATABASE_URL: postgres://drive:drive-ci-password@localhost:5432/drive
+      JWT_ACCESS_SECRET: ci-access-secret-ci-access-secret-0123456789
+      JWT_REFRESH_SECRET: ci-refresh-secret-ci-refresh-secret-0123456789
+      MINIO_ENDPOINT: localhost
+      MINIO_PORT: '9000'
+      MINIO_USE_SSL: 'false'
+      MINIO_ACCESS_KEY: ciminio
+      MINIO_SECRET_KEY: ci-minio-password
+      MINIO_BUCKET: drive-ci
+      MINIO_PUBLIC_URL: http://localhost:9000
+      PUBLIC_APP_URL: http://localhost:3000
+      UPLOAD_PART_SIZE_BYTES: '5242880'
+      RACKNAS_RELEASES_REPO: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER="$MINIO_ACCESS_KEY" -e MINIO_ROOT_PASSWORD="$MINIO_SECRET_KEY" \
+            minio/minio server /data
+          for i in $(seq 1 30); do curl -sf http://localhost:9000/minio/health/live && exit 0; sleep 1; done
+          docker logs minio; exit 1
+      - name: Build everything
+        run: npm run build:all
+      - name: Apply migrations (from an empty database)
+        run: npm run migrate
+      - name: Migrations are idempotent (second run applies nothing)
+        run: |
+          npm run migrate | tee migrate2.log
+          if grep -q '^apply ' migrate2.log; then echo "::error::A migration was applied twice"; exit 1; fi
+      - name: Create an admin
+        run: npm run create-admin -- --email ci@example.com --password 'ci-admin-password-123'
+      - name: Start the server
+        run: |
+          nohup node dist/index.js > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/healthz && exit 0; sleep 1; done
+          cat server.log; exit 1
+      - name: Smoke test
+        run: node scripts/smoke-test.mjs http://localhost:3000 ci@example.com 'ci-admin-password-123'
+      - name: Server log
+        if: always()
+        run: cat server.log || true

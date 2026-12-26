@@ -758,6 +758,26 @@ and nothing reaches GitHub until someone clicks Download. The web app's
 once one exists (with an **Add a computer** button), otherwise
 `/computers`, which detects the visitor's OS and offers that installer.
 
+### CI
+
+Two GitHub Actions workflows:
+
+- `.github/workflows/web.yml` (server and web app; runs when `src/`,
+  `db/`, `scripts/`, `frontend/` or the package files change):
+  - **checks**: `npm ci`, server typecheck, web app lint (`oxlint`) and
+    build (`tsc -b && vite build`);
+  - **smoke**: Postgres 16 and real MinIO (Docker), then
+    `npm run build:all` with `NODE_ENV=production`, every migration on an
+    empty database, a second `migrate` that must apply nothing, an admin,
+    the production server, and `scripts/smoke-test.mjs` (sign in, presigned
+    multipart upload, download, empty file, folder zip, web app served).
+- `.github/workflows/desktop.yml` (RackNAS; runs when `desktop/` changes):
+  engine tests, clippy, installers, and publishing releases.
+
+`build:all` and `deploy.sh` install with `--include=dev`: without it, a
+shell with `NODE_ENV=production` makes npm skip TypeScript and Vite and
+the build fails.
+
 ### Downloading folders
 
 Signed-in downloads of folders, or any mix of files and folders, in
