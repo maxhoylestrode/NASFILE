@@ -758,6 +758,35 @@ and nothing reaches GitHub until someone clicks Download. The web app's
 once one exists (with an **Add a computer** button), otherwise
 `/computers`, which detects the visitor's OS and offers that installer.
 
+### CI
+
+Two GitHub Actions workflows:
+
+- `.github/workflows/web.yml` (server and web app; runs when `src/`,
+  `db/`, `scripts/`, `frontend/` or the package files change):
+  - **checks**: `npm ci`, server typecheck, web app lint (`oxlint`) and
+    build (`tsc -b && vite build`);
+  - **smoke**: Postgres 16 and real MinIO, built by `scripts/install-minio.sh` exactly as a fresh install does (cached until the script changes), then
+    `npm run build:all` with `NODE_ENV=production`, every migration on an
+    empty database, a second `migrate` that must apply nothing, an admin,
+    the production server, and `scripts/smoke-test.mjs` (sign in, presigned
+    multipart upload, download, empty file, folder zip, web app served).
+- `.github/workflows/desktop.yml` (RackNAS; runs when `desktop/` changes):
+  engine tests, clippy, installers, and publishing releases.
+
+**MinIO** no longer publishes binaries or Docker images for the free
+version (`dl.min.io` answers 410 Gone). `scripts/install-minio.sh` builds
+it from source: it downloads Go from Go's module proxy (version and
+SHA-256 pinned per CPU type), runs `go install
+github.com/minio/minio@<pinned commit>` with CGO off, installs the binary
+and deletes the toolchain and caches. `provision-server.sh` calls it on a
+fresh install; it can also be run by hand to replace an existing
+`/usr/local/bin/minio`. CI builds MinIO with this script too.
+
+`build:all` and `deploy.sh` install with `--include=dev`: without it, a
+shell with `NODE_ENV=production` makes npm skip TypeScript and Vite and
+the build fails.
+
 ### Downloading folders
 
 Signed-in downloads of folders, or any mix of files and folders, in

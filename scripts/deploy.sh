@@ -78,7 +78,9 @@ ok ".env looks filled in"
 
 # --- 3. install + build ------------------------------------------------
 bold "Installing and building backend..."
-npm install
+# --include=dev: the build needs TypeScript and friends even if the shell
+# has NODE_ENV=production (which would otherwise make npm skip them).
+npm install --include=dev
 npm run build
 
 bold "Installing and building frontend..."

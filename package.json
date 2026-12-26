@@ -14,8 +14,8 @@
     "purge-trash": "ts-node scripts/purge-trash.ts",
     "create-admin": "ts-node scripts/create-admin.ts",
     "typecheck": "tsc --noEmit",
-    "build:frontend": "npm --prefix frontend install && npm --prefix frontend run build",
-    "build:all": "npm install --no-audit --no-fund && npm run build:frontend && npm run build"
+    "build:frontend": "npm --prefix frontend install --include=dev --no-audit --no-fund && npm --prefix frontend run build",
+    "build:all": "npm install --include=dev --no-audit --no-fund && npm run build:frontend && npm run build"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.687.0",
